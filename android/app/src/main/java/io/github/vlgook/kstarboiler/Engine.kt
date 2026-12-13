@@ -1,0 +1,183 @@
+package io.github.vlgook.kstarboiler
+
+import android.content.Context
+import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Один цикл: дані станції → графік → стан розетки → рішення → команда → журнал і сповіщення. */
+object Engine {
+    private val lock = Any()
+    private val KYIV: ZoneId = try { ZoneId.of("Europe/Kyiv") } catch (e: Exception) { ZoneId.of("Europe/Kiev") }
+    private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(KYIV)
+    fun hm(ms: Long): String = HM.format(Instant.ofEpochMilli(ms))
+
+    private const val N_EVENT = 10
+    private const val N_MANUAL = 11
+    private const val N_KSTAR = 12
+    private const val N_PLUG = 13
+
+    /** [act] = false – лише оновити знімок для екрана (не керуючий телефон). Повертає знімок. */
+    fun cycle(ctx: Context, act: Boolean = Prefs(ctx).controller): JSONObject = synchronized(lock) {
+        val p = Prefs(ctx)
+        val st = p.state
+        val now = System.currentTimeMillis()
+        val snap = JSONObject().put("at", now).put("act", act)
+
+        // ---- станція ----
+        var dataOk = false
+        var island = false
+        var soc = Double.NaN
+        var ksErr = ""
+        if (p.token.isEmpty() || p.cid.isEmpty()) ksErr = "Увійдіть у KSTAR Sync"
+        else try {
+            val l = Kstar(p.token).live(p.cid, p.tz)
+            soc = l.soc; island = l.island
+            dataOk = l.tData > 0 && now - l.tData <= 15 * 60_000L && !soc.isNaN()
+            if (!dataOk) ksErr = if (l.tData > 0) "Станція не передає дані з ${hm(l.tData)}" else "Станція не передає дані"
+            snap.put("soc", soc).put("island", island).put("tData", l.tData)
+            if (!l.load.isNaN()) snap.put("load", l.load)
+            if (!l.pv.isNaN()) snap.put("pv", l.pv)
+        } catch (e: Kstar.AuthException) {
+            ksErr = "Сесія KSTAR Sync завершилась – увійдіть знову"
+        } catch (e: Exception) {
+            ksErr = "KSTAR: " + (e.message ?: e.javaClass.simpleName)
+        }
+        snap.put("dataOk", dataOk).put("ksErr", ksErr)
+
+        // перехід мережа ↔ острів: момент появи мережі потрібен для паузи
+        if (dataOk) {
+            val prev = if (st.has("lastIsland")) st.getBoolean("lastIsland") else null
+            if (prev == true && !island) { st.put("gridBackAt", now); p.addLog("Мережа з'явилася, SoC ${soc.toInt()}%") }
+            if (prev == false && island) { st.put("gridBackAt", 0L); p.addLog("Мережа зникла, SoC ${soc.toInt()}%") }
+            st.put("lastIsland", island)
+        }
+
+        // ---- графік ----
+        val outs = try { Schedule.outages(ctx, p.gpvUrl, p.gpvGroup) } catch (e: Exception) { emptyList() }
+        val next = Schedule.next(outs, now)
+        if (next != null) snap.put("nextA", next[0]).put("nextB", next[1])
+        Schedule.current(outs, now)?.let { snap.put("curA", it[0]).put("curB", it[1]) }
+
+        // ---- розетка ----
+        val pr = Plug.read(ctx)
+        var plugOn = pr.on
+        if (plugOn != null) {
+            // ручне втручання: стан відрізняється від нашої останньої команди, а розетка була на зв'язку й минулого циклу
+            val seenRecently = now - st.optLong("plugSeenAt", 0) < (p.pollMin + 3) * 60_000L
+            if (act && st.has("lastCmd") && plugOn != st.getBoolean("lastCmd") && now - st.optLong("lastCmdAt", 0) > 90_000L && seenRecently) {
+                val until = now + p.overrideH * 3600_000L
+                st.put("ovOn", plugOn).put("ovUntil", until)
+                val msg = "Розетку " + (if (plugOn) "увімкнули" else "вимкнули") + " вручну. Автоматика повернеться о ${hm(until)}"
+                p.addLog(msg)
+                Notify.post(ctx, Notify.CH_ALERTS, N_MANUAL, "Ручне керування бойлером", msg)
+            }
+            if (!st.has("lastCmd") || st.has("ovOn")) st.put("lastCmd", plugOn).put("lastCmdAt", st.optLong("lastCmdAt", now))
+            st.put("plugSeenAt", now)
+        }
+
+        // ---- рішення ----
+        var ovOn: Boolean? = if (st.has("ovOn") && st.optLong("ovUntil") > now) st.getBoolean("ovOn") else null
+        if (ovOn == null && st.has("ovOn")) {
+            st.remove("ovOn"); st.remove("ovUntil")
+            p.addLog("Ручний режим завершився, керують правила")
+        }
+        val cfg = Rules.Cfg(p.socOn, p.socOff, p.pauseMin, p.leadMin, p.floorSoc)
+        val inp = Rules.In(now, dataOk, island, soc, st.optLong("gridBackAt", 0), next?.get(0) ?: 0L,
+            if (st.has("lastWanted")) st.getBoolean("lastWanted") else null, plugOn, ovOn, st.optLong("ovUntil", 0))
+        val out = Rules.decide(inp, cfg)
+        if (out.cancelOverride) {
+            st.remove("ovOn"); st.remove("ovUntil"); ovOn = null
+            p.addLog(out.reason)
+            Notify.post(ctx, Notify.CH_ALERTS, N_MANUAL, "Ручний режим скасовано", out.reason)
+        }
+        snap.put("reason", out.reason)
+        if (out.want != null) snap.put("want", out.want)
+
+        // ---- дія ----
+        var plugErr = pr.error ?: ""
+        if (act && out.want != null) {
+            // правила запам'ятовують своє рішення, ручний режим – ні: після нього повертається попередній стан правил
+            if (ovOn == null) st.put("lastWanted", out.want)
+            if (plugOn != out.want) {
+                val r = Plug.set(ctx, out.want)
+                if (r.error == null) {
+                    plugOn = r.on ?: out.want
+                    plugErr = ""
+                    st.put("lastCmd", out.want).put("lastCmdAt", now).put("plugSeenAt", now)
+                    val msg = (if (out.want) "Бойлер увімкнено" else "Бойлер вимкнено") + ": " + out.reason
+                    p.addLog("$msg (${if (r.via == "local") "локально" else "хмара"})")
+                    Notify.post(ctx, Notify.CH_EVENTS, N_EVENT, if (out.want) "Бойлер увімкнено" else "Бойлер вимкнено", out.reason)
+                } else plugErr = r.error
+            }
+        }
+        snap.put("plugErr", plugErr).put("via", pr.via)
+        if (plugOn != null) snap.put("plugOn", plugOn)
+        pr.powerW?.let { snap.put("powerW", it) }
+        if (ovOn != null) snap.put("ovOn", ovOn).put("ovUntil", st.optLong("ovUntil"))
+
+        // ---- помилки: сповіщення один раз, поки помилка не зміниться ----
+        if (act) {
+            alert(ctx, p, st, "errKs", ksErr, N_KSTAR, "Немає даних станції KSTAR", "Дані станції знову надходять")
+            alert(ctx, p, st, "errPlug", plugErr, N_PLUG, "Розетка бойлера не відповідає", "Розетка знову на зв'язку")
+        }
+
+        // ---- коли прокидатися наступного разу ----
+        var wake = now + p.pollMin.coerceIn(2, 5) * 60_000L
+        fun soonest(t: Long) { if (t > now + 15_000L && t < wake) wake = t }
+        if (next != null) soonest(next[0] - p.leadMin * 60_000L)
+        val gb = st.optLong("gridBackAt", 0)
+        if (gb > 0) soonest(gb + p.pauseMin * 60_000L + 5_000L)
+        if (ovOn != null) soonest(st.optLong("ovUntil") + 5_000L)
+        snap.put("wake", wake)
+
+        p.state = st
+        p.snap = snap
+        snap
+    }
+
+    private fun alert(ctx: Context, p: Prefs, st: JSONObject, key: String, err: String, id: Int, title: String, okText: String) {
+        val prev = st.optString(key)
+        if (err == prev) return
+        st.put(key, err)
+        if (err.isNotEmpty()) {
+            p.addLog("$title: $err")
+            Notify.post(ctx, Notify.CH_ALERTS, id, title, err)
+        } else {
+            p.addLog(okText)
+            Notify.cancel(ctx, id)
+        }
+    }
+
+    /** Короткий текст для постійного сповіщення сервісу. */
+    fun summary(s: JSONObject): String {
+        val parts = mutableListOf<String>()
+        if (s.has("soc")) parts.add("SoC ${s.optDouble("soc").toInt()}%")
+        if (s.has("island")) parts.add(if (s.optBoolean("island")) "без мережі" else "мережа є")
+        parts.add(when { !s.has("plugOn") -> "бойлер: ?"; s.optBoolean("plugOn") -> "бойлер увімк."; else -> "бойлер вимк." })
+        if (s.has("ovOn")) parts.add("вручну до ${hm(s.optLong("ovUntil"))}")
+        return parts.joinToString(" · ")
+    }
+
+    /** Ручний режим з екрана: [on] на [hours] год, null – скасувати. Одразу перемикає розетку. */
+    fun manual(ctx: Context, on: Boolean?, hours: Int) {
+        synchronized(lock) {
+            val p = Prefs(ctx)
+            val st = p.state
+            val now = System.currentTimeMillis()
+            if (on == null) {
+                st.remove("ovOn"); st.remove("ovUntil")
+                p.addLog("Ручний режим скасовано")
+            } else {
+                val until = now + hours * 3600_000L
+                st.put("ovOn", on).put("ovUntil", until)
+                p.addLog((if (on) "Увімкнено" else "Вимкнено") + " вручну до ${hm(until)}")
+                val r = Plug.set(ctx, on)
+                if (r.error == null) st.put("lastCmd", on).put("lastCmdAt", now).put("plugSeenAt", now)
+                else p.addLog("Не вдалося перемкнути: ${r.error}")
+            }
+            p.state = st
+        }
+    }
+}
