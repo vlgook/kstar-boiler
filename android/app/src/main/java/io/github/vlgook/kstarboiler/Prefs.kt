@@ -30,7 +30,13 @@ class Prefs(ctx: Context) {
     // ---- правила ----
     var socOn by int("socOn", 80)          // вмикати при SoC ≥
     var socOff by int("socOff", 40)        // вимикати при SoC ≤
-    var pauseMin by int("pauseMin", 15)    // після появи мережі не вмикати стільки хвилин
+    var pauseMin by int("pauseMin", 15)    // мережа повернулася за графіком: не вмикати стільки хвилин
+    var pauseUnschedMin by int("pauseUnschedMin", 30) // мережа повернулася поза графіком
+    var tolMin by int("tolMin", 15)        // допуск «за графіком»: ± хвилин від початку/кінця вікна
+    var socOffUnsched by int("socOffUnsched", 50) // поріг вимкнення в аварійному острові
+    var capKwh by int("capKwh", 10)        // ємність АКБ, кВт·год (2× BluE-Pack)
+    var reserveSoc by int("reserveSoc", 20) // резерв АКБ в острові за графіком, %
+    var boilerW by int("boilerW", 1200)    // потужність ТЕНа, Вт
     var leadMin by int("leadMin", 5)       // вимикати за стільки хвилин до відключення за графіком
     var overrideH by int("overrideH", 2)   // тривалість ручного режиму, год
     var floorSoc by int("floorSoc", 25)    // ручне «увімкнено» скасовується без мережі при SoC ≤

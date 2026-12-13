@@ -179,13 +179,21 @@ class MainActivity : ComponentActivity() {
         col = colRules
         card(col, "Правила").apply {
             addView(edit("socOn", "Вмикати при SoC ≥, %", p.socOn))
-            addView(edit("socOff", "Вимикати при SoC ≤, %", p.socOff))
-            addView(edit("pauseMin", "Після появи мережі не вмикати, хв", p.pauseMin))
-            addView(edit("leadMin", "Вимикати до відключення за графіком, хв", p.leadMin))
+            addView(edit("socOff", "Вимикати при SoC ≤ (мережа є), %", p.socOff))
+            addView(edit("socOffUnsched", "Вимикати при SoC ≤ (аварійне відключення), %", p.socOffUnsched))
+            addView(edit("pauseMin", "Мережа повернулася за графіком: не вмикати, хв", p.pauseMin))
+            addView(edit("pauseUnschedMin", "Мережа повернулася поза графіком: не вмикати, хв", p.pauseUnschedMin))
+            addView(edit("tolMin", "Допуск «за графіком», ± хв", p.tolMin))
+            addView(edit("leadMin", "Вимикати до відключення за графіком, хв (0 – ні)", p.leadMin))
             addView(edit("overrideH", "Ручний режим триває, год", p.overrideH))
             addView(edit("floorSoc", "Ручне «увімкнути» знімати без мережі при SoC ≤, %", p.floorSoc))
             addView(edit("pollMin", "Перевіряти кожні, хв (2–5)", p.pollMin))
             addView(note("Між порогами бойлер лишається в попередньому стані: після паузи він чекає, доки АКБ дозарядиться до порога ввімкнення."))
+            addView(label("Відключення за графіком"))
+            addView(edit("capKwh", "Ємність АКБ, кВт·год", p.capKwh))
+            addView(edit("reserveSoc", "Резерв АКБ, %", p.reserveSoc))
+            addView(edit("boilerW", "Потужність ТЕНа, Вт", p.boilerW))
+            addView(note("Без мережі за графіком поріг вимкнення рахується: резерв + заряд, який дому потрібен до кінця вікна (навантаження без бойлера × час, що лишився). Довге вікно – бойлер вимкнеться раніше, коротке – попрацює довше."))
         }
 
         // графік
@@ -306,6 +314,12 @@ class MainActivity : ComponentActivity() {
         val ov = num("overrideH", 1, 24); val floor = num("floorSoc", 0, 90); val poll = num("pollMin", 2, 5)
         if (socOn == null || socOff == null || socOff >= socOn) return toast("Пороги SoC: вимкнення має бути нижчим за ввімкнення")
         if (pause == null || lead == null || ov == null || floor == null || poll == null) return toast("Перевірте числові поля (опитування 2–5 хв)")
+        val offU = num("socOffUnsched", 0, 95); val pauseU = num("pauseUnschedMin", 0, 240); val tol = num("tolMin", 0, 120)
+        val cap = num("capKwh", 1, 500); val res = num("reserveSoc", 0, 90); val bw = num("boilerW", 100, 10000)
+        if (offU == null || offU >= socOn) return toast("Поріг аварійного відключення має бути нижчим за поріг ввімкнення")
+        if (pauseU == null || tol == null || cap == null || res == null || bw == null) return toast("Перевірте числові поля")
+        if (res >= socOn - 5) return toast("Резерв АКБ має бути щонайменше на 5% нижчим за поріг ввімкнення")
+        p.socOffUnsched = offU; p.pauseUnschedMin = pauseU; p.tolMin = tol; p.capKwh = cap; p.reserveSoc = res; p.boilerW = bw
         val ver = edits["plugVer"]!!.text.toString().trim()
         if (ver.isNotEmpty() && ver !in listOf("3.3", "3.4", "3.5")) return toast("Версія протоколу: 3.3, 3.4 або 3.5")
         val key = edits["localKey"]!!.text.toString().trim()

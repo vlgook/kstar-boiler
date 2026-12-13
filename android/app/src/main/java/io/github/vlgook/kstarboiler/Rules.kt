@@ -6,52 +6,75 @@ package io.github.vlgook.kstarboiler
  * Порядок пріоритетів:
  *  1. Ручний режим (до його завершення). Ручне «увімкнено» скасовується без мережі, коли SoC ≤ [Cfg.floorSoc].
  *  2. Немає свіжих даних станції – розетку не чіпаємо.
- *  3. За [Cfg.leadMin] хв до відключення за графіком – вимкнути.
- *  4. Мережа з'явилася менше ніж [Cfg.pauseMin] хв тому – вимкнути.
- *  5. Гістерезис за SoC (і з мережею, і без неї): ≥ [Cfg.socOn] – увімкнути, ≤ [Cfg.socOff] – вимкнути,
- *     між порогами – лишити попереднє рішення.
+ *  3. Мережа є, до відключення за графіком ≤ [Cfg.leadMin] хв – вимкнути. Це рішення тимчасове: правила його
+ *     не запам'ятовують, тож якщо відключення не настало, бойлер повертається до попереднього стану.
+ *  4. Мережа є, триває пауза після її появи ([In.pauseUntil]: 15 хв за графіком, 30 хв поза графіком) – вимкнути.
+ *  5. Гістерезис за SoC: ≥ [Cfg.socOn] – увімкнути, ≤ поріг вимкнення – вимкнути, між ними – лишити як є.
+ *     Поріг вимкнення: з мережею [Cfg.socOff]; в аварійному острові [Cfg.socOffUnsched];
+ *     в острові за графіком – резерв [Cfg.reserveSoc] плюс заряд, потрібний дому до кінця вікна
+ *     (навантаження без бойлера × час, що лишився ÷ ємність), але не вище [Cfg.socOn] − 5.
  */
 object Rules {
-    data class Cfg(val socOn: Int, val socOff: Int, val pauseMin: Int, val leadMin: Int, val floorSoc: Int)
+    data class Cfg(
+        val socOn: Int, val socOff: Int, val socOffUnsched: Int, val leadMin: Int, val floorSoc: Int,
+        val capKwh: Double, val reserveSoc: Int
+    )
 
     data class In(
         val now: Long,
         val dataOk: Boolean,
         val island: Boolean,
         val soc: Double,
-        val gridBackAt: Long,      // 0 – невідомо або давно
-        val nextOutage: Long,      // 0 – немає в графіку
+        val pauseUntil: Long,      // 0 – паузи немає
+        val nextOutage: Long,      // початок найближчого відключення за графіком, 0 – немає
         val lastWanted: Boolean?,  // попереднє рішення правил
         val plugOn: Boolean?,      // фактичний стан розетки
         val ovOn: Boolean?,        // ручний режим: бажаний стан
-        val ovUntil: Long
+        val ovUntil: Long,
+        val unsched: Boolean,      // острів поза графіком (аварійне відключення або графік недоступний)
+        val schedEnd: Long,        // кінець вікна за графіком для поточного острова, 0 – невідомо
+        val loadW: Double          // навантаження дому без бойлера, Вт (NaN – невідомо)
     )
 
-    /** want = null – нічого не робити. cancelOverride – ручний режим треба зняти. */
-    data class Out(val want: Boolean?, val reason: String, val cancelOverride: Boolean = false)
+    /** want = null – нічого не робити. remember = false – рішення тимчасове, не запам'ятовувати як стан правил. */
+    data class Out(val want: Boolean?, val reason: String, val cancelOverride: Boolean = false, val remember: Boolean = true)
 
     fun decide(i: In, c: Cfg): Out {
         val ovActive = i.ovOn != null && i.now < i.ovUntil
         if (ovActive) {
             if (i.ovOn == true && i.dataOk && i.island && !i.soc.isNaN() && i.soc <= c.floorSoc)
                 return Out(false, "Ручне ввімкнення скасовано: без мережі SoC ${fmt(i.soc)}% ≤ ${c.floorSoc}%", cancelOverride = true)
-            return Out(i.ovOn, if (i.ovOn == true) "Ручний режим: увімкнено" else "Ручний режим: вимкнено")
+            return Out(i.ovOn, if (i.ovOn == true) "Ручний режим: увімкнено" else "Ручний режим: вимкнено", remember = false)
         }
         if (!i.dataOk || i.soc.isNaN()) return Out(null, "Немає свіжих даних станції – розетку не змінюю")
 
-        if (i.nextOutage > 0 && i.now >= i.nextOutage - c.leadMin * 60_000L && i.now < i.nextOutage)
-            return Out(false, "За ${c.leadMin} хв відключення за графіком")
+        if (!i.island && i.nextOutage > i.now && i.nextOutage - i.now <= c.leadMin * 60_000L)
+            return Out(false, "За ${c.leadMin} хв відключення за графіком", remember = false)
 
-        if (!i.island && i.gridBackAt > 0 && i.now - i.gridBackAt < c.pauseMin * 60_000L) {
-            val left = ((c.pauseMin * 60_000L - (i.now - i.gridBackAt) + 59_999) / 60_000).toInt()
+        if (!i.island && i.now < i.pauseUntil) {
+            val left = ((i.pauseUntil - i.now + 59_999) / 60_000).toInt()
             return Out(false, "Мережа з'явилася: пауза ще $left хв")
         }
 
-        val where = if (i.island) "без мережі" else "мережа є"
+        val (off, where) = offThreshold(i, c)
         if (i.soc >= c.socOn) return Out(true, "SoC ${fmt(i.soc)}% ≥ ${c.socOn}%, $where")
-        if (i.soc <= c.socOff) return Out(false, "SoC ${fmt(i.soc)}% ≤ ${c.socOff}%, $where")
+        if (i.soc <= off) return Out(false, "SoC ${fmt(i.soc)}% ≤ $off%, $where")
         val keep = i.lastWanted ?: i.plugOn ?: return Out(null, "SoC ${fmt(i.soc)}% між порогами, $where")
-        return Out(keep, "SoC ${fmt(i.soc)}% між ${c.socOff} і ${c.socOn}% – " + (if (keep) "лишаю ввімкненим" else "чекаю ${c.socOn}%") + ", $where")
+        return Out(keep, "SoC ${fmt(i.soc)}% між $off і ${c.socOn}% – " + (if (keep) "лишаю ввімкненим" else "чекаю ${c.socOn}%") + ", $where")
+    }
+
+    /** Поріг вимкнення і пояснення для поточної ситуації. */
+    fun offThreshold(i: In, c: Cfg): Pair<Int, String> {
+        if (!i.island) return c.socOff to "мережа є"
+        if (i.unsched) return c.socOffUnsched to "аварійне відключення"
+        if (i.schedEnd > i.now && !i.loadW.isNaN() && c.capKwh > 0) {
+            val hours = (i.schedEnd - i.now) / 3_600_000.0
+            val need = i.loadW / 1000.0 * hours / c.capKwh * 100.0
+            val off = Math.ceil(c.reserveSoc + need).toInt().coerceIn(c.reserveSoc, c.socOn - 5)
+            val left = ((i.schedEnd - i.now + 59_999) / 60_000).toInt()
+            return off to "без мережі за графіком, до кінця ${left / 60} год ${left % 60} хв, дому треба ~${fmt(need)}%"
+        }
+        return c.socOff to "без мережі"
     }
 
     private fun fmt(v: Double) = if (v == Math.floor(v)) v.toInt().toString() else "%.1f".format(v)

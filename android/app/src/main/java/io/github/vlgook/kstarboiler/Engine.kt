@@ -46,19 +46,46 @@ object Engine {
         }
         snap.put("dataOk", dataOk).put("ksErr", ksErr)
 
-        // перехід мережа ↔ острів: момент появи мережі потрібен для паузи
-        if (dataOk) {
-            val prev = if (st.has("lastIsland")) st.getBoolean("lastIsland") else null
-            if (prev == true && !island) { st.put("gridBackAt", now); p.addLog("Мережа з'явилася, SoC ${soc.toInt()}%") }
-            if (prev == false && island) { st.put("gridBackAt", 0L); p.addLog("Мережа зникла, SoC ${soc.toInt()}%") }
-            st.put("lastIsland", island)
-        }
-
         // ---- графік ----
         val outs = try { Schedule.outages(ctx, p.gpvUrl, p.gpvGroup) } catch (e: Exception) { emptyList() }
         val next = Schedule.next(outs, now)
         if (next != null) snap.put("nextA", next[0]).put("nextB", next[1])
         Schedule.current(outs, now)?.let { snap.put("curA", it[0]).put("curB", it[1]) }
+        val tol = p.tolMin * 60_000L
+        // вікно, у яке потрапляє зникнення мережі (з допуском до початку), і чи повернення збігається з кінцем вікна (± допуск)
+        fun windowForLoss(t: Long) = outs.firstOrNull { t >= it[0] - tol && t <= it[1] }
+        fun scheduledReturn(t: Long) = outs.any { Math.abs(t - it[1]) <= tol }
+
+        // перехід мережа ↔ острів: від нього залежать пауза й пороги
+        if (dataOk) {
+            val prev = if (st.has("lastIsland")) st.getBoolean("lastIsland") else null
+            if (prev == true && !island) {
+                val sched = scheduledReturn(now)
+                val pause = if (sched) p.pauseMin else p.pauseUnschedMin
+                st.put("pauseUntil", now + pause * 60_000L)
+                st.remove("islandSched"); st.remove("islandEnd")
+                p.addLog("Мережа з'явилася ${if (sched) "за графіком" else "поза графіком"}, SoC ${soc.toInt()}%: пауза $pause хв")
+            }
+            if (island && (prev == false || !st.has("islandSched"))) {
+                // нове відключення (або застосунок стартував уже в острові)
+                val w = windowForLoss(now)
+                st.put("islandSched", w != null).put("islandEnd", w?.get(1) ?: 0L)
+                st.put("pauseUntil", 0L)
+                if (prev == false) p.addLog("Мережа зникла ${if (w != null) "за графіком, до ${hm(w[1])}" else "поза графіком"}, SoC ${soc.toInt()}%")
+            }
+            st.put("lastIsland", island)
+        }
+
+        // навантаження дому без бойлера: згладжене середнє, щоб поріг не стрибав від чайника
+        val rawLoad = snap.optDouble("load", Double.NaN)
+        var loadNoBoiler = Double.NaN
+        if (!rawLoad.isNaN()) {
+            val lastOn = st.optBoolean("lastCmd", false)
+            val x = maxOf(0.0, rawLoad - (if (lastOn) p.boilerW else 0))
+            val prevAvg = st.optDouble("loadAvg", Double.NaN)
+            loadNoBoiler = if (prevAvg.isNaN()) x else prevAvg * 0.6 + x * 0.4
+            st.put("loadAvg", loadNoBoiler)
+        }
 
         // ---- розетка ----
         val pr = Plug.read(ctx)
@@ -83,9 +110,10 @@ object Engine {
             st.remove("ovOn"); st.remove("ovUntil")
             p.addLog("Ручний режим завершився, керують правила")
         }
-        val cfg = Rules.Cfg(p.socOn, p.socOff, p.pauseMin, p.leadMin, p.floorSoc)
-        val inp = Rules.In(now, dataOk, island, soc, st.optLong("gridBackAt", 0), next?.get(0) ?: 0L,
-            if (st.has("lastWanted")) st.getBoolean("lastWanted") else null, plugOn, ovOn, st.optLong("ovUntil", 0))
+        val cfg = Rules.Cfg(p.socOn, p.socOff, p.socOffUnsched, p.leadMin, p.floorSoc, p.capKwh.toDouble(), p.reserveSoc)
+        val inp = Rules.In(now, dataOk, island, soc, st.optLong("pauseUntil", 0), next?.get(0) ?: 0L,
+            if (st.has("lastWanted")) st.getBoolean("lastWanted") else null, plugOn, ovOn, st.optLong("ovUntil", 0),
+            unsched = island && !st.optBoolean("islandSched", false), schedEnd = st.optLong("islandEnd", 0), loadW = loadNoBoiler)
         val out = Rules.decide(inp, cfg)
         if (out.cancelOverride) {
             st.remove("ovOn"); st.remove("ovUntil"); ovOn = null
@@ -99,7 +127,7 @@ object Engine {
         var plugErr = pr.error ?: ""
         if (act && out.want != null) {
             // правила запам'ятовують своє рішення, ручний режим – ні: після нього повертається попередній стан правил
-            if (ovOn == null) st.put("lastWanted", out.want)
+            if (out.remember) st.put("lastWanted", out.want)
             if (plugOn != out.want) {
                 val r = Plug.set(ctx, out.want)
                 if (r.error == null) {
@@ -127,8 +155,8 @@ object Engine {
         var wake = now + p.pollMin.coerceIn(2, 5) * 60_000L
         fun soonest(t: Long) { if (t > now + 15_000L && t < wake) wake = t }
         if (next != null) soonest(next[0] - p.leadMin * 60_000L)
-        val gb = st.optLong("gridBackAt", 0)
-        if (gb > 0) soonest(gb + p.pauseMin * 60_000L + 5_000L)
+        val pu = st.optLong("pauseUntil", 0)
+        if (pu > now) soonest(pu + 5_000L)
         if (ovOn != null) soonest(st.optLong("ovUntil") + 5_000L)
         snap.put("wake", wake)
 
