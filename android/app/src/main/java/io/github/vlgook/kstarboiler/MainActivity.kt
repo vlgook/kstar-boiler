@@ -87,16 +87,51 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- розмітка ----------------
 
+    private val pages = mutableListOf<ScrollView>()
+    private val tabViews = mutableListOf<TextView>()
+
     private fun build(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(24)) }
-        val scroll = ScrollView(this).apply { addView(col) }
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             WindowInsetsCompat.CONSUMED
         }
 
-        col.addView(TextView(this).apply { text = getString(R.string.app_name); textSize = 22f; setTypeface(null, Typeface.BOLD); setTextColor(ink); setPadding(dp(4), dp(4), 0, dp(8)) })
+        // шапка: назва, версія, автор (посилання на LinkedIn)
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(4)) }
+        head.addView(TextView(this).apply { text = getString(R.string.app_name); textSize = 22f; setTypeface(null, Typeface.BOLD); setTextColor(ink) })
+        head.addView(TextView(this).apply {
+            text = "v${BuildConfig.VERSION_NAME} · © Володимир Гук"
+            textSize = 13f; setTextColor(mute)
+            setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AUTHOR_URL))) } catch (e: Exception) {} }
+        })
+        root.addView(head)
+
+        // вкладки
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), 0) }
+        TABS.forEachIndexed { i, t ->
+            val tv = TextView(this).apply {
+                text = t; textSize = 14f; gravity = Gravity.CENTER
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                setOnClickListener { showTab(i) }
+            }
+            tabViews.add(tv)
+            bar.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        root.addView(bar)
+
+        val frame = android.widget.FrameLayout(this)
+        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        val cols = TABS.map {
+            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(24)) }
+            val sv = ScrollView(this).apply { addView(c) }
+            pages.add(sv)
+            frame.addView(sv, android.widget.FrameLayout.LayoutParams(-1, -1))
+            c
+        }
+        val (colState, colRules, colConn, colLog) = cols
+        var col = colState
 
         // стан
         card(col, "Стан").apply {
@@ -133,13 +168,15 @@ class MainActivity : ComponentActivity() {
         }
 
         // KSTAR
-        card(col, "KSTAR Sync").apply {
+        val kstarCol = colConn
+        card(kstarCol, "KSTAR Sync").apply {
             stationText = text("")
             addView(stationText)
             addView(row(btn("Увійти / оновити вхід") { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) }))
         }
 
         // правила
+        col = colRules
         card(col, "Правила").apply {
             addView(edit("socOn", "Вмикати при SoC ≥, %", p.socOn))
             addView(edit("socOff", "Вимикати при SoC ≤, %", p.socOff))
@@ -157,7 +194,10 @@ class MainActivity : ComponentActivity() {
             addView(editS("gpvGroup", "Черга", p.gpvGroup))
         }
 
+        col.addView(row(btn("Зберегти налаштування") { save() }))
+
         // Tuya
+        col = colConn
         card(col, "Хмара Tuya (iot.tuya.com)").apply {
             addView(label("Дата-центр"))
             hostSp = Spinner(this@MainActivity).apply {
@@ -190,11 +230,25 @@ class MainActivity : ComponentActivity() {
 
         col.addView(row(btn("Зберегти налаштування") { save() }))
 
-        card(col, "Журнал").apply {
+        card(colLog, "Журнал").apply {
             logView = text("").apply { textSize = 13f; setTextColor(mute) }
             addView(logView)
         }
-        return scroll
+        showTab(p.p.getInt("tab", 0))
+        return root
+    }
+
+    private fun showTab(i: Int) {
+        val k = i.coerceIn(0, TABS.size - 1)
+        pages.forEachIndexed { j, v -> v.visibility = if (j == k) View.VISIBLE else View.GONE }
+        tabViews.forEachIndexed { j, t ->
+            val on = j == k
+            t.setTextColor(if (on) ink else mute)
+            t.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+            t.background = if (on) GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(R.color.card)) } else null
+        }
+        p.p.edit().putInt("tab", k).apply()
+        if (k == 3) renderLog()
     }
 
     private fun card(parent: LinearLayout, title: String): LinearLayout {
@@ -406,6 +460,8 @@ class MainActivity : ComponentActivity() {
     private fun alert(t: String, m: String) = AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show()
 
     companion object {
+        val TABS = listOf("Стан", "Правила", "Підключення", "Журнал")
+        const val AUTHOR_URL = "https://www.linkedin.com/in/vladimirguk/"
         val MODES = listOf("auto" to "Локально, резерв – хмара", "local" to "Лише локально", "cloud" to "Лише хмара")
     }
 }
