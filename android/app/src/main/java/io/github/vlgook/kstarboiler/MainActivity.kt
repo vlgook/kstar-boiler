@@ -183,6 +183,8 @@ class MainActivity : ComponentActivity() {
             addView(edit("socOffUnsched", "Вимикати при SoC ≤ (аварійне відключення), %", p.socOffUnsched))
             addView(edit("pauseMin", "Мережа повернулася за графіком: не вмикати, хв", p.pauseMin))
             addView(edit("pauseUnschedMin", "Мережа повернулася поза графіком: не вмикати, хв", p.pauseUnschedMin))
+            addView(edit("shortGridH", "Якщо за графіком мережа буде менше, год…", p.shortGridH))
+            addView(edit("pauseShortMin", "…то після повернення за графіком не вмикати, хв", p.pauseShortMin))
             addView(edit("tolMin", "Допуск «за графіком», ± хв", p.tolMin))
             addView(edit("leadMin", "Вимикати до відключення за графіком, хв (0 – ні)", p.leadMin))
             addView(edit("overrideH", "Ручний режим триває, год", p.overrideH))
@@ -319,6 +321,9 @@ class MainActivity : ComponentActivity() {
         if (offU == null || offU >= socOn) return toast("Поріг аварійного відключення має бути нижчим за поріг ввімкнення")
         if (pauseU == null || tol == null || cap == null || res == null || bw == null) return toast("Перевірте числові поля")
         if (res >= socOn - 5) return toast("Резерв АКБ має бути щонайменше на 5% нижчим за поріг ввімкнення")
+        val sg = num("shortGridH", 0, 24); val ps = num("pauseShortMin", 0, 240)
+        if (sg == null || ps == null) return toast("Перевірте числові поля короткого проміжку мережі")
+        p.shortGridH = sg; p.pauseShortMin = ps
         p.socOffUnsched = offU; p.pauseUnschedMin = pauseU; p.tolMin = tol; p.capKwh = cap; p.reserveSoc = res; p.boilerW = bw
         val ver = edits["plugVer"]!!.text.toString().trim()
         if (ver.isNotEmpty() && ver !in listOf("3.3", "3.4", "3.5")) return toast("Версія протоколу: 3.3, 3.4 або 3.5")

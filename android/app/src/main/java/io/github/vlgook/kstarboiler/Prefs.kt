@@ -32,6 +32,8 @@ class Prefs(ctx: Context) {
     var socOff by int("socOff", 40)        // вимикати при SoC ≤
     var pauseMin by int("pauseMin", 15)    // мережа повернулася за графіком: не вмикати стільки хвилин
     var pauseUnschedMin by int("pauseUnschedMin", 30) // мережа повернулася поза графіком
+    var shortGridH by int("shortGridH", 2) // за графіком мережа буде менше стількох годин…
+    var pauseShortMin by int("pauseShortMin", 45) // …тоді пауза після повернення стільки хвилин
     var tolMin by int("tolMin", 15)        // допуск «за графіком»: ± хвилин від початку/кінця вікна
     var socOffUnsched by int("socOffUnsched", 50) // поріг вимкнення в аварійному острові
     var capKwh by int("capKwh", 10)        // ємність АКБ, кВт·год (2× BluE-Pack)

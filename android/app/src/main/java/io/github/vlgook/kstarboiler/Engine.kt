@@ -61,10 +61,18 @@ object Engine {
             val prev = if (st.has("lastIsland")) st.getBoolean("lastIsland") else null
             if (prev == true && !island) {
                 val sched = scheduledReturn(now)
-                val pause = if (sched) p.pauseMin else p.pauseUnschedMin
+                // за графіком і до наступного відключення мало часу – довша пауза, щоб станція встигла дозарядитися
+                val gridLeft = if (next != null) next[0] - now else Long.MAX_VALUE
+                val short = sched && gridLeft < p.shortGridH * 3_600_000L
+                val pause = when { short -> p.pauseShortMin; sched -> p.pauseMin; else -> p.pauseUnschedMin }
                 st.put("pauseUntil", now + pause * 60_000L)
                 st.remove("islandSched"); st.remove("islandEnd")
-                p.addLog("Мережа з'явилася ${if (sched) "за графіком" else "поза графіком"}, SoC ${soc.toInt()}%: пауза $pause хв")
+                val why = when {
+                    short -> "за графіком, до наступного відключення ${gridLeft / 3_600_000} год ${gridLeft / 60_000 % 60} хв"
+                    sched -> "за графіком"
+                    else -> "поза графіком"
+                }
+                p.addLog("Мережа з'явилася $why, SoC ${soc.toInt()}%: пауза $pause хв")
             }
             if (island && (prev == false || !st.has("islandSched"))) {
                 // нове відключення (або застосунок стартував уже в острові)
