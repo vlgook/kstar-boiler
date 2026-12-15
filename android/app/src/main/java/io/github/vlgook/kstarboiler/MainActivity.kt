@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
             addView(edit("shortGridH", "Якщо за графіком мережа буде менше, год…", p.shortGridH))
             addView(edit("pauseShortMin", "…то після повернення за графіком не вмикати, хв", p.pauseShortMin))
             addView(edit("tolMin", "Допуск «за графіком», ± хв", p.tolMin))
-            addView(edit("leadMin", "Вимикати до відключення за графіком, хв (0 – ні)", p.leadMin))
+            addView(edit("leadMin", "Без мережі вимикати до її появи за графіком, хв (0 – ні)", p.leadMin))
             addView(edit("overrideH", "Ручний режим триває, год", p.overrideH))
             addView(edit("floorSoc", "Ручне «увімкнути» знімати без мережі при SoC ≤, %", p.floorSoc))
             addView(edit("pollMin", "Перевіряти кожні, хв (2–5)", p.pollMin))

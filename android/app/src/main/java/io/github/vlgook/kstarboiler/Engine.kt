@@ -119,7 +119,8 @@ object Engine {
             p.addLog("Ручний режим завершився, керують правила")
         }
         val cfg = Rules.Cfg(p.socOn, p.socOff, p.socOffUnsched, p.leadMin, p.floorSoc, p.capKwh.toDouble(), p.reserveSoc)
-        val inp = Rules.In(now, dataOk, island, soc, st.optLong("pauseUntil", 0), next?.get(0) ?: 0L,
+        val curWin = Schedule.current(outs, now)
+        val inp = Rules.In(now, dataOk, island, soc, st.optLong("pauseUntil", 0), curWin?.get(1) ?: 0L,
             if (st.has("lastWanted")) st.getBoolean("lastWanted") else null, plugOn, ovOn, st.optLong("ovUntil", 0),
             unsched = island && !st.optBoolean("islandSched", false), schedEnd = st.optLong("islandEnd", 0), loadW = loadNoBoiler)
         val out = Rules.decide(inp, cfg)
@@ -162,7 +163,9 @@ object Engine {
         // ---- коли прокидатися наступного разу ----
         var wake = now + p.pollMin.coerceIn(2, 5) * 60_000L
         fun soonest(t: Long) { if (t > now + 15_000L && t < wake) wake = t }
-        if (next != null) soonest(next[0] - p.leadMin * 60_000L)
+        // прокинутися за leadMin до кінця поточного вікна відключення (мережа має з'явитися)
+        Schedule.current(outs, now)?.let { soonest(it[1] - p.leadMin * 60_000L) }
+        if (next != null) soonest(next[1] - p.leadMin * 60_000L)
         val pu = st.optLong("pauseUntil", 0)
         if (pu > now) soonest(pu + 5_000L)
         if (ovOn != null) soonest(st.optLong("ovUntil") + 5_000L)
