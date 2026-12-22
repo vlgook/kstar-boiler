@@ -511,7 +511,8 @@ class MainActivity : AppCompatActivity() {
 
         val L = mutableListOf<String>()
         if (s.has("ovOn")) L.add("Ручний режим до ${Engine.hm(s.optLong("ovUntil"))}")
-        if (s.has("load")) L.add("Навантаження дому: ${s.optDouble("load").toInt()} Вт" + (if (s.has("pv")) " · сонце ${s.optDouble("pv").toInt()} Вт" else ""))
+        if (s.has("load")) L.add("Навантаження дому: ${s.optDouble("load").toInt()} Вт")
+        if (s.has("pv")) L.add("Сонце: ${s.optDouble("pv").toInt()} Вт")
         L.add(when {
             s.has("curA") -> "Графік: відключення зараз, мережа о ${Engine.hm(s.optLong("curB"))}"
             s.has("nextA") -> "Графік: наступне ${day(s.optLong("nextA"))}${Engine.hm(s.optLong("nextA"))}–${Engine.hm(s.optLong("nextB"))}"
