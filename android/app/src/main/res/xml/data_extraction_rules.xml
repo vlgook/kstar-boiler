@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: бекап у Google і перенесення на новий телефон – лише налаштування застосунку -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="boiler.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="boiler.xml" />
+    </device-transfer>
+</data-extraction-rules>

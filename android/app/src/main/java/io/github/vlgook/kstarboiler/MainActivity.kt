@@ -69,6 +69,26 @@ class MainActivity : AppCompatActivity() {
 
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshNow(); renderSettings() }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { renderPerms() }
+    private val backupOut = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) Thread {
+            val msg = try { "Бекап збережено: ${Backup.export(applicationContext, uri)} налаштувань" } catch (e: Exception) { "Бекап не збережено: ${e.message}" }
+            runOnUiThread { toast(msg) }
+        }.start()
+    }
+    private val backupIn = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) MaterialAlertDialogBuilder(this)
+            .setTitle("Відновити налаштування?")
+            .setMessage("Поточні правила, ключі Tuya й розетку буде замінено даними з файлу. Після відновлення увійдіть у KSTAR Sync і, якщо це керуючий телефон, увімкніть «Цей телефон – керуючий».")
+            .setNegativeButton("Скасувати", null)
+            .setPositiveButton("Відновити") { _, _ ->
+                Thread {
+                    try {
+                        val n = Backup.restore(applicationContext, uri)
+                        runOnUiThread { toast("Відновлено $n налаштувань"); recreate() }
+                    } catch (e: Exception) { runOnUiThread { alert("Відновлення", e.message ?: e.toString()) } }
+                }.start()
+            }.show()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -251,6 +271,14 @@ class MainActivity : AppCompatActivity() {
             addView(note("Для локального керування закріпіть за розеткою постійну IP в роутері (DHCP reservation)."))
         }
         colConn.addView(row(filled("Зберегти налаштування") { save() }))
+        card(colConn, "Бекап налаштувань").content().apply {
+            addView(note("Файл JSON з правилами, ключами Tuya, розеткою й станцією. Вхід у KSTAR Sync у файл не потрапляє. Ключі у файлі відкритим текстом: зберігайте його лише у власному сховищі."))
+            addView(row(tonal("Зберегти в файл") {
+                backupOut.launch("kstar-boiler-backup-${java.time.LocalDate.now()}.json")
+            }, tonal("Відновити з файлу") {
+                backupIn.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*"))
+            }))
+        }
 
         // ===== Журнал =====
         card(colLog, "Останні події").content().apply {
