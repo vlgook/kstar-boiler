@@ -6,7 +6,8 @@ package io.github.vlgook.kstarboiler
  * Порядок пріоритетів:
  *  1. Ручний режим (до його завершення). Ручне «увімкнено» скасовується без мережі, коли SoC ≤ [Cfg.floorSoc].
  *  2. Немає свіжих даних станції – розетку не чіпаємо.
- *  3. Мережі немає, до її появи за графіком ≤ [Cfg.leadMin] хв – вимкнути, щоб мережа прийшла на вимкнений бойлер.
+ *  3. Мережі немає, до її появи за графіком ≤ [Cfg.leadMin] хв або вона запізнюється не більше ніж на
+ *     [Cfg.tolMin] хв – вимкнути, щоб мережа прийшла на вимкнений бойлер.
  *     Якщо мережа є, коли за графіком її мають дати, нічого не перемикаємо.
  *  4. Мережа є, триває пауза після її появи ([In.pauseUntil]: 15 хв за графіком, 30 хв поза графіком) – вимкнути.
  *  5. Гістерезис за SoC: ≥ [Cfg.socOn] – увімкнути, ≤ поріг вимкнення – вимкнути, між ними – лишити як є.
@@ -17,7 +18,7 @@ package io.github.vlgook.kstarboiler
 object Rules {
     data class Cfg(
         val socOn: Int, val socOff: Int, val socOffUnsched: Int, val leadMin: Int, val floorSoc: Int,
-        val capKwh: Double, val reserveSoc: Int
+        val capKwh: Double, val reserveSoc: Int, val tolMin: Int = 15
     )
 
     data class In(
@@ -26,7 +27,7 @@ object Rules {
         val island: Boolean,
         val soc: Double,
         val pauseUntil: Long,      // 0 – паузи немає
-        val nextOn: Long,          // кінець поточного вікна відключення за графіком (мережа має з'явитися), 0 – немає
+        val nextOn: Long,          // кінець поточного (або щойно минулого, в межах допуску) вікна відключення за графіком, 0 – немає
         val lastWanted: Boolean?,  // попереднє рішення правил
         val plugOn: Boolean?,      // фактичний стан розетки
         val ovOn: Boolean?,        // ручний режим: бажаний стан
@@ -48,8 +49,13 @@ object Rules {
         }
         if (!i.dataOk || i.soc.isNaN()) return Out(null, "Немає свіжих даних станції – розетку не змінюю")
 
-        if (i.island && i.nextOn > i.now && i.nextOn - i.now <= c.leadMin * 60_000L)
-            return Out(false, "За ${c.leadMin} хв мережа має з'явитися за графіком")
+        // без мережі: від leadMin до планової появи мережі і до +tolMin після неї бойлер вимкнений,
+        // щоб мережа прийшла на вимкнений бойлер навіть із запізненням
+        if (c.leadMin > 0 && i.island && i.nextOn > 0 &&
+            i.now >= i.nextOn - c.leadMin * 60_000L && i.now <= i.nextOn + c.tolMin * 60_000L) {
+            return if (i.now < i.nextOn) Out(false, "За ${((i.nextOn - i.now + 59_999) / 60_000)} хв мережа має з'явитися за графіком")
+            else Out(false, "Мережа запізнюється на ${((i.now - i.nextOn) / 60_000)} хв: чекаю до ${c.tolMin} хв")
+        }
 
         if (!i.island && i.now < i.pauseUntil) {
             val left = ((i.pauseUntil - i.now + 59_999) / 60_000).toInt()

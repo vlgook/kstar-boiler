@@ -81,6 +81,10 @@ object Engine {
                 st.put("pauseUntil", 0L)
                 if (prev == false) p.addLog("Мережа зникла ${if (w != null) "за графіком, до ${hm(w[1])}" else "поза графіком"}, SoC ${soc.toInt()}%")
             }
+            // графік могли змінити під час відключення: кінець вікна щоразу беремо з актуального файла
+            if (island && st.optBoolean("islandSched", false)) {
+                outs.firstOrNull { now >= it[0] - tol && now <= it[1] + tol }?.let { st.put("islandEnd", it[1]) }
+            }
             st.put("lastIsland", island)
         }
 
@@ -118,8 +122,9 @@ object Engine {
             st.remove("ovOn"); st.remove("ovUntil")
             p.addLog("Ручний режим завершився, керують правила")
         }
-        val cfg = Rules.Cfg(p.socOn, p.socOff, p.socOffUnsched, p.leadMin, p.floorSoc, p.capKwh.toDouble(), p.reserveSoc)
-        val curWin = Schedule.current(outs, now)
+        val cfg = Rules.Cfg(p.socOn, p.socOff, p.socOffUnsched, p.leadMin, p.floorSoc, p.capKwh.toDouble(), p.reserveSoc, p.tolMin)
+        // вікно, що триває зараз або закінчилося не більше ніж tolMin тому
+        val curWin = outs.firstOrNull { now >= it[0] && now <= it[1] + tol }
         val inp = Rules.In(now, dataOk, island, soc, st.optLong("pauseUntil", 0), curWin?.get(1) ?: 0L,
             if (st.has("lastWanted")) st.getBoolean("lastWanted") else null, plugOn, ovOn, st.optLong("ovUntil", 0),
             unsched = island && !st.optBoolean("islandSched", false), schedEnd = st.optLong("islandEnd", 0), loadW = loadNoBoiler)
@@ -164,7 +169,10 @@ object Engine {
         var wake = now + p.pollMin.coerceIn(2, 5) * 60_000L
         fun soonest(t: Long) { if (t > now + 15_000L && t < wake) wake = t }
         // прокинутися за leadMin до кінця поточного вікна відключення (мережа має з'явитися)
-        Schedule.current(outs, now)?.let { soonest(it[1] - p.leadMin * 60_000L) }
+        outs.firstOrNull { now >= it[0] && now <= it[1] + tol }?.let {
+            soonest(it[1] - p.leadMin * 60_000L)
+            soonest(it[1] + tol + 5_000L)
+        }
         if (next != null) soonest(next[1] - p.leadMin * 60_000L)
         val pu = st.optLong("pauseUntil", 0)
         if (pu > now) soonest(pu + 5_000L)
