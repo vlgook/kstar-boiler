@@ -1,10 +1,7 @@
 package io.github.vlgook.kstarboiler
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,40 +11,61 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.Menu
 import android.view.View
-import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.R as M
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONObject
 
-/** Один екран: стан, ручне керування, налаштування, журнал. Розмітка створюється в коді. */
-class MainActivity : ComponentActivity() {
+/**
+ * Один екран у стилі Material You: чотири сторінки й нижня панель навігації.
+ * Кольори – зі шпалер (Android 12+), розмітка створюється в коді.
+ */
+class MainActivity : AppCompatActivity() {
     private lateinit var p: Prefs
     private val h = Handler(Looper.getMainLooper())
-    private lateinit var status: TextView
+
+    // стан
+    private lateinit var heroCard: MaterialCardView
+    private lateinit var socBig: TextView
+    private lateinit var gridLine: TextView
+    private lateinit var boilerLine: TextView
+    private lateinit var reasonLine: TextView
+    private lateinit var details: TextView
+    private lateinit var warnLine: TextView
+    // інше
     private lateinit var logView: TextView
-    private lateinit var roleSw: Switch
+    private lateinit var roleSw: MaterialSwitch
     private lateinit var permText: TextView
     private lateinit var stationText: TextView
     private lateinit var plugText: TextView
+    private lateinit var nav: BottomNavigationView
     private val edits = mutableMapOf<String, EditText>()
-    private lateinit var hostSp: Spinner
-    private lateinit var modeSp: Spinner
+    private var hostIdx = 0
+    private var modeIdx = 0
 
-    private val ink by lazy { getColor(R.color.ink) }
-    private val mute by lazy { getColor(R.color.mute) }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun color(attr: Int) = MaterialColors.getColor(this, attr, 0)
 
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshNow(); renderSettings() }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { renderPerms() }
@@ -88,70 +106,78 @@ class MainActivity : ComponentActivity() {
     // ---------------- розмітка ----------------
 
     private val pages = mutableListOf<ScrollView>()
-    private val tabViews = mutableListOf<TextView>()
 
     private fun build(): View {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(color(M.attr.colorSurface))
+        }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
-            WindowInsetsCompat.CONSUMED
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, ime.bottom)
+            nav.visibility = if (ime.bottom > 0) View.GONE else View.VISIBLE
+            insets // нижню панель (відступ під навігацію Android) відсуває сама BottomNavigationView
         }
 
-        // шапка: назва, версія, автор (посилання на LinkedIn)
-        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(10), dp(18), dp(4)) }
-        head.addView(TextView(this).apply { text = getString(R.string.app_name); textSize = 22f; setTypeface(null, Typeface.BOLD); setTextColor(ink) })
+        // шапка: назва, версія й автор (торкання відкриває LinkedIn)
+        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(6)) }
+        head.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextAppearance(M.style.TextAppearance_Material3_HeadlineSmall)
+            setTextColor(color(M.attr.colorOnSurface))
+        })
         head.addView(TextView(this).apply {
             text = "v${BuildConfig.VERSION_NAME} · © Володимир Гук"
-            textSize = 13f; setTextColor(mute)
+            setTextAppearance(M.style.TextAppearance_Material3_BodySmall)
+            setTextColor(color(M.attr.colorOnSurfaceVariant))
             setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AUTHOR_URL))) } catch (e: Exception) {} }
         })
         root.addView(head)
 
-        // вкладки
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), 0) }
-        TABS.forEachIndexed { i, t ->
-            val tv = TextView(this).apply {
-                text = t; textSize = 14f; gravity = Gravity.CENTER
-                setPadding(dp(4), dp(10), dp(4), dp(10))
-                setOnClickListener { showTab(i) }
-            }
-            tabViews.add(tv)
-            bar.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(bar)
-
-        val frame = android.widget.FrameLayout(this)
+        val frame = FrameLayout(this)
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
         val cols = TABS.map {
-            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(24)) }
-            val sv = ScrollView(this).apply { addView(c) }
+            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(24)) }
+            val sv = ScrollView(this).apply { addView(c); isFillViewport = true; clipToPadding = false }
             pages.add(sv)
-            frame.addView(sv, android.widget.FrameLayout.LayoutParams(-1, -1))
+            frame.addView(sv, FrameLayout.LayoutParams(-1, -1))
             c
         }
         val (colState, colRules, colConn, colLog) = cols
-        var col = colState
 
-        // стан
-        card(col, "Стан").apply {
-            status = text("…").apply { textSize = 15f; setLineSpacing(0f, 1.25f) }
-            addView(status)
-            addView(row(btn("Оновити") { refreshNow(); toast("Оновлюю…") }))
+        nav = BottomNavigationView(this).apply {
+            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+            TABS.forEachIndexed { i, t -> menu.add(Menu.NONE, i, i, t).setIcon(TAB_ICONS[i]) }
+            setOnItemSelectedListener { showTab(it.itemId); true }
         }
+        root.addView(nav, LinearLayout.LayoutParams(-1, -2))
 
-        // ручне керування
-        card(col, "Ручне керування").apply {
+        // ===== Стан =====
+        heroCard = card(colState, null, M.attr.colorPrimaryContainer)
+        heroCard.content().apply {
+            socBig = TextView(this@MainActivity).apply { setTextAppearance(M.style.TextAppearance_Material3_DisplayMedium) }
+            gridLine = TextView(this@MainActivity).apply { setTextAppearance(M.style.TextAppearance_Material3_TitleMedium) }
+            boilerLine = TextView(this@MainActivity).apply { setTextAppearance(M.style.TextAppearance_Material3_HeadlineSmall); setPadding(0, dp(14), 0, dp(2)) }
+            reasonLine = TextView(this@MainActivity).apply { setTextAppearance(M.style.TextAppearance_Material3_BodyMedium) }
+            addView(socBig); addView(gridLine); addView(boilerLine); addView(reasonLine)
+        }
+        card(colState, "Деталі").content().apply {
+            warnLine = text("").apply { setTextColor(color(M.attr.colorError)); visibility = View.GONE; setPadding(0, 0, 0, dp(6)) }
+            details = text("…").apply { setLineSpacing(0f, 1.2f) }
+            addView(warnLine); addView(details)
+            addView(row(tonal("Оновити") { refreshNow(); toast("Оновлюю…") }))
+        }
+        card(colState, "Ручне керування").content().apply {
             addView(note("Має пріоритет над правилами на ${p.overrideH} год. Ручне «увімкнути» без мережі знімається при SoC ≤ ${p.floorSoc}%."))
-            addView(row(btn("Увімкнути") { manual(true) }, btn("Вимкнути") { manual(false) }))
-            addView(row(btn("Повернути автоматику") { manual(null) }))
+            addView(row(filled("Увімкнути") { manual(true) }, tonal("Вимкнути") { manual(false) }))
+            addView(row(outlined("Повернути автоматику") { manual(null) }))
         }
-
-        // роль і дозволи
-        card(col, "Автоматика").apply {
-            roleSw = Switch(this@MainActivity).apply {
+        card(colState, "Автоматика").content().apply {
+            roleSw = MaterialSwitch(this@MainActivity).apply {
                 text = "Цей телефон – керуючий"
-                setTextColor(ink); textSize = 15f
+                setTextAppearance(M.style.TextAppearance_Material3_BodyLarge)
+                setTextColor(color(M.attr.colorOnSurface))
                 isChecked = p.controller
                 setOnCheckedChangeListener { _, on ->
                     p.controller = on
@@ -160,140 +186,165 @@ class MainActivity : ComponentActivity() {
                     renderPerms()
                 }
             }
-            addView(roleSw)
-            addView(note("Вмикайте лише на одному телефоні: тому, що постійно вдома в Wi-Fi і на зарядці. Інші телефони тільки показують стан і мають ручні кнопки."))
+            addView(roleSw, LinearLayout.LayoutParams(-1, -2))
+            addView(note("Вмикайте лише на одному телефоні: тому, що постійно вдома в Wi-Fi і на зарядці. Інші телефони показують стан і мають ручні кнопки."))
             permText = text("").apply { setPadding(0, dp(6), 0, dp(4)) }
             addView(permText)
-            addView(row(btn("Точні будильники") { openExact() }, btn("Без обмежень батареї") { openBattery() }))
+            addView(row(tonal("Точні будильники") { openExact() }, tonal("Без обмежень батареї") { openBattery() }))
         }
 
-        // KSTAR
-        val kstarCol = colConn
-        card(kstarCol, "KSTAR Sync").apply {
-            stationText = text("")
-            addView(stationText)
-            addView(row(btn("Увійти / оновити вхід") { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) }))
-        }
-
-        // правила
-        col = colRules
-        card(col, "Правила").apply {
+        // ===== Правила =====
+        card(colRules, "Пороги заряду").content().apply {
             addView(edit("socOn", "Вмикати при SoC ≥, %", p.socOn))
             addView(edit("socOff", "Вимикати при SoC ≤ (мережа є), %", p.socOff))
             addView(edit("socOffUnsched", "Вимикати при SoC ≤ (аварійне відключення), %", p.socOffUnsched))
-            addView(edit("pauseMin", "Мережа повернулася за графіком: не вмикати, хв", p.pauseMin))
-            addView(edit("pauseUnschedMin", "Мережа повернулася поза графіком: не вмикати, хв", p.pauseUnschedMin))
-            addView(edit("shortGridH", "Якщо за графіком мережа буде менше, год…", p.shortGridH))
-            addView(edit("pauseShortMin", "…то після повернення за графіком не вмикати, хв", p.pauseShortMin))
-            addView(edit("tolMin", "Допуск «за графіком», ± хв", p.tolMin))
-            addView(edit("leadMin", "Без мережі вимикати до її появи за графіком, хв (0 – ні)", p.leadMin))
-            addView(edit("overrideH", "Ручний режим триває, год", p.overrideH))
-            addView(edit("floorSoc", "Ручне «увімкнути» знімати без мережі при SoC ≤, %", p.floorSoc))
-            addView(edit("pollMin", "Перевіряти кожні, хв (2–5)", p.pollMin))
             addView(note("Між порогами бойлер лишається в попередньому стані: після паузи він чекає, доки АКБ дозарядиться до порога ввімкнення."))
-            addView(label("Відключення за графіком"))
+        }
+        card(colRules, "Поява мережі").content().apply {
+            addView(edit("pauseMin", "За графіком: не вмикати, хв", p.pauseMin))
+            addView(edit("pauseUnschedMin", "Поза графіком: не вмикати, хв", p.pauseUnschedMin))
+            addView(edit("shortGridH", "Якщо за графіком мережа буде менше, год…", p.shortGridH))
+            addView(edit("pauseShortMin", "…то після повернення не вмикати, хв", p.pauseShortMin))
+            addView(edit("tolMin", "Допуск «за графіком», ± хв", p.tolMin))
+            addView(edit("leadMin", "Без мережі вимикати до її появи, хв (0 – ні)", p.leadMin))
+        }
+        card(colRules, "Відключення за графіком").content().apply {
             addView(edit("capKwh", "Ємність АКБ, кВт·год", p.capKwh))
             addView(edit("reserveSoc", "Резерв АКБ, %", p.reserveSoc))
             addView(edit("boilerW", "Потужність ТЕНа, Вт", p.boilerW))
-            addView(note("Без мережі за графіком поріг вимкнення рахується: резерв + заряд, який дому потрібен до кінця вікна (навантаження без бойлера × час, що лишився). Довге вікно – бойлер вимкнеться раніше, коротке – попрацює довше."))
+            addView(note("Поріг вимкнення = резерв + заряд, потрібний дому до кінця вікна (навантаження без бойлера × час, що лишився). Довге вікно – бойлер вимкнеться раніше, коротке – попрацює довше."))
         }
-
-        // графік
-        card(col, "Графік відключень").apply {
+        card(colRules, "Ручний режим і перевірки").content().apply {
+            addView(edit("overrideH", "Ручний режим триває, год", p.overrideH))
+            addView(edit("floorSoc", "Ручне «увімкнути» знімати без мережі при SoC ≤, %", p.floorSoc))
+            addView(edit("pollMin", "Перевіряти кожні, хв (2–5)", p.pollMin))
+        }
+        card(colRules, "Графік відключень").content().apply {
             addView(editS("gpvUrl", "Файл графіка (outage-data-ua)", p.gpvUrl))
             addView(editS("gpvGroup", "Черга", p.gpvGroup))
         }
+        colRules.addView(row(filled("Зберегти налаштування") { save() }))
 
-        col.addView(row(btn("Зберегти налаштування") { save() }))
-
-        // Tuya
-        col = colConn
-        card(col, "Хмара Tuya (iot.tuya.com)").apply {
-            addView(label("Дата-центр"))
-            hostSp = Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, TuyaCloud.HOSTS.map { it.second })
-                setSelection(TuyaCloud.HOSTS.indexOfFirst { it.first == p.tuyaHost }.coerceAtLeast(0))
-            }
-            addView(hostSp)
+        // ===== Підключення =====
+        card(colConn, "KSTAR Sync").content().apply {
+            stationText = text("")
+            addView(stationText)
+            addView(row(tonal("Увійти / оновити вхід") { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) }))
+        }
+        card(colConn, "Хмара Tuya (iot.tuya.com)").content().apply {
+            hostIdx = TuyaCloud.HOSTS.indexOfFirst { it.first == p.tuyaHost }.coerceAtLeast(0)
+            addView(dropdown("Дата-центр", TuyaCloud.HOSTS.map { it.second }, hostIdx) { hostIdx = it })
             addView(editS("tuyaId", "Access ID / Client ID", p.tuyaId))
             addView(editS("tuyaSecret", "Access Secret / Client Secret", p.tuyaSecret, secret = true))
-            addView(row(btn("Знайти розетки") { findDevices() }))
+            addView(row(tonal("Знайти розетки") { findDevices() }))
         }
-
-        // розетка
-        card(col, "Розетка").apply {
+        card(colConn, "Розетка").content().apply {
             plugText = text("")
             addView(plugText)
-            addView(label("Канал керування"))
-            modeSp = Spinner(this@MainActivity).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, MODES.map { it.second })
-                setSelection(MODES.indexOfFirst { it.first == p.plugMode }.coerceAtLeast(0))
-            }
-            addView(modeSp)
+            modeIdx = MODES.indexOfFirst { it.first == p.plugMode }.coerceAtLeast(0)
+            addView(dropdown("Канал керування", MODES.map { it.second }, modeIdx) { modeIdx = it })
             addView(editS("plugIp", "IP у домашній мережі (порожньо – шукати)", p.plugIp))
-            addView(editS("plugVer", "Версія протоколу 3.3 / 3.4 / 3.5 (порожньо – авто)", p.plugVer))
+            addView(editS("plugVer", "Протокол 3.3 / 3.4 / 3.5 (порожньо – авто)", p.plugVer))
             addView(editS("dp", "DP реле", p.dp))
             addView(editS("localKey", "local_key (заповнюється з хмари)", p.localKey, secret = true))
-            addView(row(btn("Перевірити розетку") { diagnose() }))
+            addView(row(tonal("Перевірити розетку") { diagnose() }))
             addView(note("Для локального керування закріпіть за розеткою постійну IP в роутері (DHCP reservation)."))
         }
+        colConn.addView(row(filled("Зберегти налаштування") { save() }))
 
-        col.addView(row(btn("Зберегти налаштування") { save() }))
-
-        card(colLog, "Журнал").apply {
-            logView = text("").apply { textSize = 13f; setTextColor(mute) }
+        // ===== Журнал =====
+        card(colLog, "Останні події").content().apply {
+            logView = text("").apply { setTextAppearance(M.style.TextAppearance_Material3_BodyMedium); setTextColor(color(M.attr.colorOnSurfaceVariant)); setLineSpacing(0f, 1.25f) }
             addView(logView)
         }
-        showTab(p.p.getInt("tab", 0))
+
+        val tab = p.p.getInt("tab", 0).coerceIn(0, TABS.size - 1)
+        nav.selectedItemId = tab
+        showTab(tab)
         return root
     }
 
     private fun showTab(i: Int) {
         val k = i.coerceIn(0, TABS.size - 1)
         pages.forEachIndexed { j, v -> v.visibility = if (j == k) View.VISIBLE else View.GONE }
-        tabViews.forEachIndexed { j, t ->
-            val on = j == k
-            t.setTextColor(if (on) ink else mute)
-            t.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
-            t.background = if (on) GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(getColor(R.color.card)) } else null
-        }
         p.p.edit().putInt("tab", k).apply()
         if (k == 3) renderLog()
     }
 
-    private fun card(parent: LinearLayout, title: String): LinearLayout {
-        val c = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(getColor(R.color.card)) }
+    // ---------------- компоненти Material 3 ----------------
+
+    /** Картка з заголовком; [bgAttr] – роль кольору тла. */
+    private fun card(parent: LinearLayout, title: String?, bgAttr: Int = M.attr.colorSurfaceContainer): MaterialCardView {
+        val c = MaterialCardView(this).apply {
+            radius = dp(24).toFloat()
+            cardElevation = 0f
+            strokeWidth = 0
+            setCardBackgroundColor(color(bgAttr))
         }
-        c.addView(TextView(this).apply { text = title; textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(mute); setPadding(0, 0, 0, dp(6)) })
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16)) }
+        if (title != null) inner.addView(TextView(this).apply {
+            text = title
+            setTextAppearance(M.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(color(M.attr.colorOnSurface))
+            setPadding(0, 0, 0, dp(8))
+        })
+        c.addView(inner)
         parent.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         return c
     }
 
-    private fun text(s: String) = TextView(this).apply { text = s; textSize = 15f; setTextColor(ink) }
-    private fun note(s: String) = TextView(this).apply { text = s; textSize = 13f; setTextColor(mute); setPadding(0, dp(2), 0, dp(6)) }
-    private fun label(s: String) = TextView(this).apply { text = s; textSize = 12f; setTextColor(mute); setPadding(0, dp(8), 0, 0) }
+    private fun MaterialCardView.content() = getChildAt(0) as LinearLayout
 
-    private fun btn(s: String, f: () -> Unit) = Button(this).apply { text = s; isAllCaps = false; setOnClickListener { f() } }
+    private fun text(s: String) = TextView(this).apply {
+        text = s
+        setTextAppearance(M.style.TextAppearance_Material3_BodyLarge)
+        setTextColor(color(M.attr.colorOnSurface))
+    }
+
+    private fun note(s: String) = TextView(this).apply {
+        text = s
+        setTextAppearance(M.style.TextAppearance_Material3_BodyMedium)
+        setTextColor(color(M.attr.colorOnSurfaceVariant))
+        setPadding(0, dp(4), 0, dp(8))
+    }
+
+    private fun filled(s: String, f: () -> Unit) = MaterialButton(this).apply { text = s; setOnClickListener { f() } }
+    private fun tonal(s: String, f: () -> Unit) = MaterialButton(this, null, R.attr.tonalButtonStyle).apply { text = s; setOnClickListener { f() } }
+    private fun outlined(s: String, f: () -> Unit) = MaterialButton(this, null, M.attr.materialButtonOutlinedStyle).apply { text = s; setOnClickListener { f() } }
 
     private fun row(vararg b: View) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        b.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) }) }
+        setPadding(0, dp(4), 0, 0)
+        b.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i < b.size - 1) marginEnd = dp(8) }) }
     }
 
     private fun edit(key: String, title: String, v: Int) = field(key, title, v.toString(), InputType.TYPE_CLASS_NUMBER)
     private fun editS(key: String, title: String, v: String, secret: Boolean = false) =
         field(key, title, v, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or (if (secret) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else 0))
 
-    private fun field(key: String, title: String, v: String, type: Int) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(label(title))
-        val e = EditText(this@MainActivity).apply { setText(v); inputType = type; textSize = 15f; setTextColor(ink); isSingleLine = true }
+    /** Поле з підписом, що «спливає» над текстом (TextInputLayout, контурний стиль). */
+    private fun field(key: String, title: String, v: String, type: Int): TextInputLayout {
+        val til = TextInputLayout(this).apply { hint = title }
+        val e = TextInputEditText(til.context).apply { setText(v); inputType = type; isSingleLine = true }
+        til.addView(e)
         edits[key] = e
-        addView(e)
+        til.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+        return til
+    }
+
+    /** Випадний список Material 3 (exposed dropdown). */
+    private fun dropdown(title: String, items: List<String>, selected: Int, onPick: (Int) -> Unit): TextInputLayout {
+        val til = TextInputLayout(this, null, R.attr.dropdownStyle).apply { hint = title }
+        val ac = MaterialAutoCompleteTextView(til.context).apply {
+            inputType = InputType.TYPE_NULL
+            setSimpleItems(items.toTypedArray())
+            setText(items[selected], false)
+            setOnItemClickListener { _, _, pos, _ -> onPick(pos) }
+        }
+        til.addView(ac)
+        til.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+        return til
     }
 
     // ---------------- дії ----------------
@@ -333,11 +384,11 @@ class MainActivity : ComponentActivity() {
         p.overrideH = ov; p.floorSoc = floor; p.pollMin = poll
         p.gpvUrl = edits["gpvUrl"]!!.text.toString().ifBlank { Prefs.DEFAULT_GPV_URL }
         p.gpvGroup = edits["gpvGroup"]!!.text.toString().ifBlank { "GPV4.1" }
-        val host = TuyaCloud.HOSTS[hostSp.selectedItemPosition].first
+        val host = TuyaCloud.HOSTS[hostIdx].first
         val id = edits["tuyaId"]!!.text.toString(); val sec = edits["tuyaSecret"]!!.text.toString()
         if (host != p.tuyaHost || id.trim() != p.tuyaId || sec.trim() != p.tuyaSecret) { p.cloudToken = ""; p.cloudTokenExp = 0 }
         p.tuyaHost = host; p.tuyaId = id; p.tuyaSecret = sec
-        p.plugMode = MODES[modeSp.selectedItemPosition].first
+        p.plugMode = MODES[modeIdx].first
         p.plugIp = edits["plugIp"]!!.text.toString(); p.plugVer = ver
         p.dp = edits["dp"]!!.text.toString().ifBlank { "1" }
         p.localKey = key
@@ -355,7 +406,7 @@ class MainActivity : ComponentActivity() {
                 val list = TuyaCloud(p).devices()
                 runOnUiThread {
                     if (list.isEmpty()) toast("У проєкті немає пристроїв. Прив'яжіть акаунт Smart Life: Devices → Link App Account")
-                    else AlertDialog.Builder(this).setTitle("Розетка бойлера")
+                    else MaterialAlertDialogBuilder(this).setTitle("Розетка бойлера")
                         .setItems(list.map { "${it.name}" + (if (it.online) "" else " (офлайн)") + "\n${it.product}" }.toTypedArray()) { _, i ->
                             val d = list[i]
                             p.devId = d.id; p.devName = d.name; p.localKey = d.localKey
@@ -422,9 +473,9 @@ class MainActivity : ComponentActivity() {
         val exact = ControlService.canExact(this)
         val batt = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         permText.text = "Точні будильники: ${if (exact) "дозволено" else "ні – перевірка може запізнюватися"}\n" +
-            "Обмеження батареї: ${if (batt) "вимкнено" else "діють – Android може пригальмовувати автоматику"}\n" +
+            "Обмеження батареї: ${if (batt) "вимкнено" else "діють, Android може пригальмовувати автоматику"}\n" +
             "Сповіщення: ${if (Notify.permitted(this)) "дозволено" else "заборонено"}"
-        permText.setTextColor(if (exact && batt) mute else getColor(R.color.warn))
+        permText.setTextColor(color(if (exact && batt) M.attr.colorOnSurfaceVariant else M.attr.colorError))
     }
 
     private fun renderSettings() {
@@ -434,26 +485,40 @@ class MainActivity : ComponentActivity() {
 
     private fun render() {
         val s = p.snap
+        val warns = mutableListOf<String>()
+        if (!p.controller) warns.add("Автоматика на цьому телефоні вимкнена, лише перегляд")
+        s.optString("ksErr").takeIf { it.isNotEmpty() }?.let { warns.add(it) }
+        s.optString("plugErr").takeIf { it.isNotEmpty() }?.let { warns.add(it) }
+        warnLine.text = warns.joinToString("\n")
+        warnLine.visibility = if (warns.isEmpty()) View.GONE else View.VISIBLE
+
+        // головна картка: заряд, мережа, бойлер, рішення
+        val on = s.has("plugOn") && s.optBoolean("plugOn")
+        val island = s.optBoolean("island")
+        heroCard.setCardBackgroundColor(color(if (s.has("soc") && island) M.attr.colorTertiaryContainer else M.attr.colorPrimaryContainer))
+        val ink = color(if (s.has("soc") && island) M.attr.colorOnTertiaryContainer else M.attr.colorOnPrimaryContainer)
+        listOf(socBig, gridLine, boilerLine, reasonLine).forEach { it.setTextColor(ink) }
+        socBig.text = if (s.has("soc")) "${s.optDouble("soc").toInt()}%" else "—"
+        gridLine.text = when {
+            !s.has("soc") -> if (s.length() == 0) "Ще немає даних" else "Немає даних станції"
+            island -> "Без мережі · від АКБ"
+            else -> "Мережа є"
+        } + (if (s.optLong("tData") > 0) " · дані ${Engine.hm(s.optLong("tData"))}" else "")
+        val via = when (s.optString("via")) { "local" -> " · локально"; "cloud" -> " · хмара"; else -> "" }
+        boilerLine.text = when { !s.has("plugOn") -> "Бойлер: невідомо"; on -> "Бойлер увімкнено"; else -> "Бойлер вимкнено" } +
+            (if (s.has("powerW")) " · ${s.optDouble("powerW").toInt()} Вт" else "")
+        reasonLine.text = s.optString("reason", "").ifEmpty { "—" } + via
+
         val L = mutableListOf<String>()
-        if (!p.controller) L.add("⚠ Автоматика на цьому телефоні вимкнена – лише перегляд")
-        if (s.length() == 0) { status.text = "Ще немає даних"; renderLog(); return }
-        val ks = s.optString("ksErr")
-        L.add(if (s.has("soc")) "Станція: SoC ${s.optDouble("soc").toInt()}% · " + (if (s.optBoolean("island")) "без мережі" else "мережа є") +
-                (if (s.optLong("tData") > 0) " · дані ${Engine.hm(s.optLong("tData"))}" else "") else "Станція: —")
-        if (ks.isNotEmpty()) L.add("   $ks")
-        val plug = when { !s.has("plugOn") -> "невідомо"; s.optBoolean("plugOn") -> "увімкнено"; else -> "вимкнено" }
-        val via = when (s.optString("via")) { "local" -> " (локально)"; "cloud" -> " (хмара)"; else -> "" }
-        L.add("Бойлер: $plug$via" + (if (s.has("powerW")) " · ${s.optDouble("powerW").toInt()} Вт" else ""))
-        s.optString("plugErr").takeIf { it.isNotEmpty() }?.let { L.add("   $it") }
-        L.add("Рішення: ${s.optString("reason", "—")}")
         if (s.has("ovOn")) L.add("Ручний режим до ${Engine.hm(s.optLong("ovUntil"))}")
+        if (s.has("load")) L.add("Навантаження дому: ${s.optDouble("load").toInt()} Вт" + (if (s.has("pv")) " · сонце ${s.optDouble("pv").toInt()} Вт" else ""))
         L.add(when {
-            s.has("curA") -> "Графік: відключення зараз, до ${Engine.hm(s.optLong("curB"))}"
+            s.has("curA") -> "Графік: відключення зараз, мережа о ${Engine.hm(s.optLong("curB"))}"
             s.has("nextA") -> "Графік: наступне ${day(s.optLong("nextA"))}${Engine.hm(s.optLong("nextA"))}–${Engine.hm(s.optLong("nextB"))}"
             else -> "Графік: відключень не заплановано"
         })
-        L.add("Оновлено ${Engine.hm(s.optLong("at"))}" + (if (p.controller && s.has("wake")) " · наступна перевірка ${Engine.hm(s.optLong("wake"))}" else ""))
-        status.text = L.joinToString("\n")
+        if (s.has("at")) L.add("Оновлено ${Engine.hm(s.optLong("at"))}" + (if (p.controller && s.has("wake")) " · наступна перевірка ${Engine.hm(s.optLong("wake"))}" else ""))
+        details.text = L.joinToString("\n")
         renderLog()
     }
 
@@ -476,10 +541,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-    private fun alert(t: String, m: String) = AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show()
+    private fun alert(t: String, m: String) { MaterialAlertDialogBuilder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show() }
 
     companion object {
         val TABS = listOf("Стан", "Правила", "Підключення", "Журнал")
+        val TAB_ICONS = listOf(R.drawable.ic_tab_status, R.drawable.ic_tab_rules, R.drawable.ic_tab_conn, R.drawable.ic_tab_log)
         const val AUTHOR_URL = "https://www.linkedin.com/in/vladimirguk/"
         val MODES = listOf("auto" to "Локально, резерв – хмара", "local" to "Лише локально", "cloud" to "Лише хмара")
     }

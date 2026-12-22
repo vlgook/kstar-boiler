@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#FFFFB59A</item>
+        <item name="colorOnPrimary">#FF5A1B00</item>
+        <item name="colorPrimaryContainer">#FF7B2E0C</item>
+        <item name="colorOnPrimaryContainer">#FFFFDBCF</item>
+        <item name="colorSecondaryContainer">#FF5D4036</item>
+        <item name="colorOnSecondaryContainer">#FFFFDBCF</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="tonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="dropdownStyle">@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu</item>
     </style>
 </resources>
