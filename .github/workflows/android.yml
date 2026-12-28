@@ -40,6 +40,10 @@ jobs:
             git push
           fi
 
+      # несправні правила не повинні потрапити в реліз
+      - name: Unit tests
+        run: gradle -p android testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build APK
         env:
           BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
