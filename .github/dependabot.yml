@@ -1,0 +1,18 @@
+# Dependabot щотижня пропонує оновлення дій GitHub Actions і залежностей Gradle.
+# Пропозиції приходять як pull request; зливає їх власник після зеленого CI.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    groups:
+      gradle:
+        patterns: ["*"]
