@@ -16,7 +16,8 @@ import javax.crypto.spec.SecretKeySpec
 class TuyaCloud(private val prefs: Prefs) {
     class CloudException(val code: Int, msg: String) : Exception(msg)
 
-    private val host get() = prefs.tuyaHost
+    // запити з токеном і підписом ідуть лише на дата-центри Tuya зі списку, хоч би що лежало в налаштуваннях
+    private val host get() = prefs.tuyaHost.takeIf { h -> HOSTS.any { it.first == h } } ?: HOSTS[0].first
     private val id get() = prefs.tuyaId
     private val secret get() = prefs.tuyaSecret
 

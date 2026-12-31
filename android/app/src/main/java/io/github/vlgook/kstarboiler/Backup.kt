@@ -54,6 +54,8 @@ object Backup {
             }
             if (k in SKIP) continue
             val o = prefs.optJSONObject(k) ?: continue
+            // дата-центр Tuya лише зі списку: підроблений файл не повинен відправити ключі на чужий сервер
+            if (k == "tuyaHost" && TuyaCloud.HOSTS.none { it.first == o.optString("v") }) continue
             when (o.optString("t")) {
                 "s" -> ed.putString(k, o.optString("v"))
                 "i" -> ed.putInt(k, o.optInt("v"))

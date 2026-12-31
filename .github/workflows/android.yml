@@ -91,8 +91,9 @@ jobs:
           SIGNED: ${{ needs.build.outputs.signed }}
         run: |
           V="$(tr -d ' \n' < android/VERSION)"
-          if [ "$SIGNED" != true ]; then echo "No release signing key – not publishing"; exit 0; fi
           if gh release view "v$V" >/dev/null 2>&1; then echo "Release v$V exists"; exit 0; fi
+          # нова версія без ключа підпису – помилка, а не зелений CI без релізу
+          if [ "$SIGNED" != true ]; then echo "::error::No release signing key – release v$V not published"; exit 1; fi
           # опис змін версії (android/notes/<версія>.md) + інструкція встановлення
           { [ -f "android/notes/$V.md" ] && cat "android/notes/$V.md" && echo; cat android/RELEASE_NOTES.md; } > /tmp/notes.md
           gh release create "v$V" KSTAR-Boiler.apk --target "$GITHUB_SHA" --latest --title "KSTAR Бойлер для Android $V" --notes-file /tmp/notes.md
