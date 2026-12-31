@@ -5,9 +5,32 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Усі налаштування й робочий стан застосунку в одному файлі SharedPreferences. */
+/**
+ * Налаштування й робочий стан застосунку – у файлі SharedPreferences `boiler`.
+ * Ключі й токени (Access Secret, local_key, токени KSTAR і хмари Tuya) – в окремому файлі `boiler_secrets`:
+ * правила бекапу Android (res/xml) його не включають, і в бекап-файл JSON він теж не потрапляє.
+ */
 class Prefs(ctx: Context) {
     val p: SharedPreferences = ctx.getSharedPreferences("boiler", Context.MODE_PRIVATE)
+    private val sec: SharedPreferences = ctx.getSharedPreferences(SECRETS_FILE, Context.MODE_PRIVATE)
+
+    init { moveSecrets() }
+
+    /** Версії до 1.4.0 включно тримали ключі в `boiler.xml`, який іде в бекап Google: переносимо їх в окремий файл. */
+    private fun moveSecrets() {
+        val old = SECRET_KEYS.filter { p.contains(it) }
+        if (old.isEmpty()) return
+        val all = p.all
+        val ed = sec.edit()
+        for (k in old) {
+            when (val v = all[k]) {
+                is String -> if (!sec.contains(k)) ed.putString(k, v)
+                is Long -> if (!sec.contains(k)) ed.putLong(k, v)
+            }
+        }
+        // спершу записуємо в новий файл, лише потім прибираємо зі старого
+        if (ed.commit()) p.edit().apply { old.forEach { remove(it) } }.commit()
+    }
 
     private fun s(k: String, d: String = "") = p.getString(k, d) ?: d
     private fun i(k: String, d: Int) = p.getInt(k, d)
@@ -21,7 +44,7 @@ class Prefs(ctx: Context) {
         set(v) = p.edit().putBoolean("controller", v).apply()
 
     // ---- KSTAR Sync ----
-    var token by str("ksToken")
+    var token by secStr("ksToken")
     var sid by str("ksSid")
     var cid by str("ksCid")
     var tz by str("ksTz", "Europe/Kiev")
@@ -51,10 +74,10 @@ class Prefs(ctx: Context) {
     // ---- Tuya ----
     var tuyaHost by str("tuyaHost", "openapi.tuyaeu.com")
     var tuyaId by str("tuyaId")
-    var tuyaSecret by str("tuyaSecret")
+    var tuyaSecret by secStr("tuyaSecret")
     var devId by str("devId")
     var devName by str("devName")
-    var localKey by str("localKey")
+    var localKey by secStr("localKey")
     var switchCode by str("switchCode", "switch_1")
     var dp by str("dp", "1")
     var plugIp by str("plugIp")            // порожньо – шукати в мережі
@@ -62,10 +85,10 @@ class Prefs(ctx: Context) {
     var plugMode by str("plugMode", "auto") // auto | local | cloud
 
     // ---- робочий стан ----
-    var cloudToken by str("cloudToken")
+    var cloudToken by secStr("cloudToken")
     var cloudTokenExp: Long
-        get() = p.getLong("cloudTokenExp", 0)
-        set(v) = p.edit().putLong("cloudTokenExp", v).apply()
+        get() = sec.getLong("cloudTokenExp", 0)
+        set(v) = sec.edit().putLong("cloudTokenExp", v).apply()
 
     /** Робочий стан циклу (JSON): lastIsland, gridBackAt, lastWanted, lastCmd, lastCmdAt, ovOn, ovUntil, errors… */
     var state: JSONObject
@@ -94,12 +117,22 @@ class Prefs(ctx: Context) {
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) = ps(k, value.trim())
     }
 
+    /** Як [str], але у файлі ключів, що не потрапляє в бекап. */
+    private fun secStr(k: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sec.getString(k, "") ?: ""
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) =
+            sec.edit().putString(k, value.trim()).apply()
+    }
+
     private fun int(k: String, d: Int) = object : kotlin.properties.ReadWriteProperty<Any?, Int> {
         override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = i(k, d)
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Int) = pi(k, value)
     }
 
     companion object {
+        const val SECRETS_FILE = "boiler_secrets"
+        /** Ключі, що лежать лише в [SECRETS_FILE]. */
+        val SECRET_KEYS = setOf("ksToken", "tuyaSecret", "localKey", "cloudToken", "cloudTokenExp")
         const val DEFAULT_GPV_URL = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json"
     }
 }

@@ -6,15 +6,17 @@ import org.json.JSONObject
 
 /**
  * Бекап налаштувань у файл JSON (без шифрування) і відновлення з нього.
- * У файл не потрапляють сесія KSTAR (після відновлення треба увійти знову), токен хмари Tuya,
- * робочий стан, журнал і роль «керуючий»: її вмикають вручну лише на одному телефоні.
+ * У файл не потрапляють ключі й токени ([Prefs.SECRET_KEYS]: Access Secret, local_key, сесія KSTAR,
+ * токен хмари Tuya), робочий стан, журнал і роль «керуючий»: її вмикають вручну лише на одному телефоні.
+ * Після відновлення треба ввести Access Secret, оновити local_key з хмари й увійти в KSTAR Sync.
  */
 object Backup {
     const val APP = "kstar-boiler"
-    private val SKIP = setOf(
-        "ksToken", "cloudToken", "cloudTokenExp", "state", "snap", "log",
-        "localFailAt", "alarmAt", "tab", "controller"
+    private val SKIP = Prefs.SECRET_KEYS + setOf(
+        "state", "snap", "log", "localFailAt", "alarmAt", "tab", "controller"
     )
+    /** Старі файли бекапу ще містять ці ключі: їх відновлюємо, але у файл ключів, а не в налаштування. */
+    private val LEGACY_KEYS = setOf("tuyaSecret", "localKey")
 
     fun export(ctx: Context, uri: Uri): Int {
         val p = Prefs(ctx)
@@ -43,7 +45,13 @@ object Backup {
         val p = Prefs(ctx)
         val ed = p.p.edit()
         var n = 0
+        val legacy = mutableMapOf<String, String>()
         for (k in prefs.keys()) {
+            if (k in LEGACY_KEYS) {
+                val o = prefs.optJSONObject(k)
+                if (o != null && o.optString("t") == "s" && o.optString("v").isNotBlank()) { legacy[k] = o.optString("v"); n++ }
+                continue
+            }
             if (k in SKIP) continue
             val o = prefs.optJSONObject(k) ?: continue
             when (o.optString("t")) {
@@ -57,8 +65,12 @@ object Backup {
             n++
         }
         // токен хмари Tuya отримаємо заново; локальну адресу розетки знайдемо в мережі нового телефона
-        ed.remove("cloudToken").remove("cloudTokenExp").putLong("localFailAt", 0)
+        ed.putLong("localFailAt", 0)
         ed.commit()
+        legacy["tuyaSecret"]?.let { p.tuyaSecret = it }
+        legacy["localKey"]?.let { p.localKey = it }
+        p.cloudToken = ""
+        p.cloudTokenExp = 0
         p.addLog("Налаштування відновлено з бекапу (${root.optString("appVersion")})")
         return n
     }
