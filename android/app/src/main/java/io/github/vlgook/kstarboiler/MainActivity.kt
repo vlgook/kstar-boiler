@@ -272,7 +272,7 @@ class MainActivity : AppCompatActivity() {
         }
         colConn.addView(row(filled("Зберегти налаштування") { save() }))
         card(colConn, "Бекап налаштувань").content().apply {
-            addView(note("Файл JSON з правилами, ключами Tuya, розеткою й станцією. Вхід у KSTAR Sync у файл не потрапляє. Ключі у файлі відкритим текстом: зберігайте його лише у власному сховищі."))
+            addView(note("Файл JSON з правилами, Access ID Tuya, розеткою й станцією. Access Secret, local_key і вхід у KSTAR Sync у файл не потрапляють: після відновлення введіть Secret, натисніть «Знайти розетки» й увійдіть у KSTAR Sync."))
             addView(row(tonal("Зберегти в файл") {
                 backupOut.launch("kstar-boiler-backup-${java.time.LocalDate.now()}.json")
             }, tonal("Відновити з файлу") {

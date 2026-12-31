@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 6–11: автоматичний бекап у Google лише налаштувань застосунку -->
+<!-- Android 6–11: автоматичний бекап у Google лише налаштувань застосунку.
+     boiler_secrets.xml (Access Secret, local_key, токени) сюди навмисно не включено. -->
 <full-backup-content>
     <include domain="sharedpref" path="boiler.xml" />
 </full-backup-content>
