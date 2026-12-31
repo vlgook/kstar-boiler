@@ -129,6 +129,8 @@ class TickReceiver : BroadcastReceiver() {
 /** Після перезавантаження телефона або оновлення застосунку автоматика стартує сама. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        // приймач відкритий для системи, тож чужий застосунок теж може його викликати: реагуємо лише на події системи
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (Prefs(ctx).controller) ControlService.start(ctx)
     }
 }
