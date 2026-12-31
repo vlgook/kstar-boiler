@@ -9,12 +9,36 @@ import org.json.JSONObject
  * Налаштування й робочий стан застосунку – у файлі SharedPreferences `boiler`.
  * Ключі й токени (Access Secret, local_key, токени KSTAR і хмари Tuya) – в окремому файлі `boiler_secrets`:
  * правила бекапу Android (res/xml) його не включають, і в бекап-файл JSON він теж не потрапляє.
+ * Роль «керуючий» – у файлі `boiler_local`, теж поза бекапом: телефон, відновлений з бекапу,
+ * не стає керуючим, поки старий ще перемикає розетку.
  */
 class Prefs(ctx: Context) {
     val p: SharedPreferences = ctx.getSharedPreferences("boiler", Context.MODE_PRIVATE)
     private val sec: SharedPreferences = ctx.getSharedPreferences(SECRETS_FILE, Context.MODE_PRIVATE)
+    private val loc: SharedPreferences = ctx.getSharedPreferences(LOCAL_FILE, Context.MODE_PRIVATE)
 
-    init { moveSecrets() }
+    init {
+        // ключі вже в окремому файлі: застосунок працював на цьому телефоні з версії 1.4.1 (цей файл у бекап не йде)
+        val ranHere = sec.all.isNotEmpty()
+        moveSecrets()
+        moveController(ctx, ranHere)
+    }
+
+    /**
+     * Версії до 1.4.1 включно тримали «керуючий» у `boiler.xml`, який іде в бекап Google і на новий телефон.
+     * Переносимо прапорець у `boiler_local` лише там, де застосунок справді працював або оновлювався;
+     * після свіжого встановлення з бекапу роль треба ввімкнути вручну.
+     */
+    private fun moveController(ctx: Context, ranHere: Boolean) {
+        if (!p.contains("controller")) return
+        val was = p.getBoolean("controller", false)
+        val here = ranHere || try {
+            val i = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            i.lastUpdateTime > i.firstInstallTime
+        } catch (e: Exception) { false }
+        if (was && here && !loc.contains("controller")) loc.edit().putBoolean("controller", true).commit()
+        p.edit().remove("controller").commit()
+    }
 
     /** Версії до 1.4.0 включно тримали ключі в `boiler.xml`, який іде в бекап Google: переносимо їх в окремий файл. */
     private fun moveSecrets() {
@@ -40,8 +64,8 @@ class Prefs(ctx: Context) {
     // ---- роль ----
     /** Автоматика працює лише на «керуючому» телефоні; на інших – тільки перегляд і ручні кнопки. */
     var controller: Boolean
-        get() = p.getBoolean("controller", false)
-        set(v) = p.edit().putBoolean("controller", v).apply()
+        get() = loc.getBoolean("controller", false)
+        set(v) = loc.edit().putBoolean("controller", v).apply()
 
     // ---- KSTAR Sync ----
     var token by secStr("ksToken")
@@ -131,6 +155,8 @@ class Prefs(ctx: Context) {
 
     companion object {
         const val SECRETS_FILE = "boiler_secrets"
+        /** Стан лише цього телефона (роль «керуючий»): не йде ні в бекап Google, ні в бекап-файл JSON. */
+        const val LOCAL_FILE = "boiler_local"
         /** Ключі, що лежать лише в [SECRETS_FILE]. */
         val SECRET_KEYS = setOf("ksToken", "tuyaSecret", "localKey", "cloudToken", "cloudTokenExp")
         const val DEFAULT_GPV_URL = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json"
