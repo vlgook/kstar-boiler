@@ -41,13 +41,20 @@ jobs:
         id: apk
         env:
           BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
-          BOILER_VERSION_CODE: ${{ github.run_number }}
         run: |
           set -o pipefail
           [ -f android/release.p12 ] || echo "::warning::android/release.p12 not found – APK is signed with a temporary key"
           export BOILER_VERSION_NAME="$(tr -d ' \n' < android/VERSION)"
           gradle -p android assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           cp android/app/build/outputs/apk/release/app-release.apk KSTAR-Boiler.apk
+          # versionCode Gradle рахує з android/VERSION (1.4.1 → 10401), тут він лише перевіряється
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          IFS=. read -r A B C <<< "$(tr -d ' \n' < android/VERSION)"
+          CODE=$((A * 10000 + B * 100 + ${C:-0}))
+          for f in KSTAR-Boiler.apk; do
+            "$BT/aapt2" dump badging "$f" > badging.txt && head -1 badging.txt | tee -a build.log && grep -q "versionCode='$CODE'" badging.txt \
+              || { echo "$f: versionCode is not $CODE" | tee -a build.log; exit 1; }
+          done
           $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs KSTAR-Boiler.apk | tee -a build.log | head -4
           if grep -q 'CN=KSTAR Boiler, O=vlgook' build.log; then echo signed=true >> "$GITHUB_OUTPUT"; fi
 
