@@ -6,80 +6,110 @@ on:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
+# Порядок: збірка → реліз → журнал. Збірка, де працюють Gradle і сторонні дії, лише читає репозиторій.
+# Писати можуть два останні завдання, у них немає сторонніх дій. Дії закріплено за точним комітом:
+# мітку на кшталт v4 можна пересунути на інший код, коміт ні.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.apk.outputs.signed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           gradle-version: '8.14.3'
-
-      # Ключ підпису створюється один раз і зберігається в репозиторії зашифрованим паролем із секрету BOILER_KEY_PASS.
-      # Без цього секрету збирається лише перевірочна збірка з тимчасовим ключем, реліз не публікується.
-      - name: Signing key
-        env:
-          BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
-        run: |
-          if [ -n "$BOILER_KEY_PASS" ] && [ ! -f android/release.p12 ]; then
-            keytool -genkeypair -keystore android/release.p12 -storetype PKCS12 -alias boiler -keyalg RSA -keysize 3072 \
-              -validity 12000 -storepass "$BOILER_KEY_PASS" -keypass "$BOILER_KEY_PASS" -dname "CN=KSTAR Boiler, O=vlgook"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add android/release.p12
-            git commit -m "Android signing key (encrypted with the BOILER_KEY_PASS secret)"
-            git push
-          fi
 
       # несправні правила не повинні потрапити в реліз
       - name: Unit tests
         run: gradle -p android testDebugUnitTest --no-daemon --stacktrace
 
+      # Ключ підпису android/release.p12 зашифровано паролем із секрету BOILER_KEY_PASS.
+      # Без ключа чи секрету збирається лише перевірочний APK з тимчасовим ключем, реліз не публікується.
       - name: Build APK
+        id: apk
         env:
           BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
           BOILER_VERSION_CODE: ${{ github.run_number }}
         run: |
           set -o pipefail
+          [ -f android/release.p12 ] || echo "::warning::android/release.p12 not found – APK is signed with a temporary key"
           export BOILER_VERSION_NAME="$(tr -d ' \n' < android/VERSION)"
           gradle -p android assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           cp android/app/build/outputs/apk/release/app-release.apk KSTAR-Boiler.apk
           $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs KSTAR-Boiler.apk | tee -a build.log | head -4
+          if grep -q 'CN=KSTAR Boiler, O=vlgook' build.log; then echo signed=true >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: KSTAR-Boiler-apk
           path: KSTAR-Boiler.apk
 
-      # реліз публікується, коли в android/VERSION з'являється номер версії, для якої ще немає релізу
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+
+  # реліз публікується, коли в android/VERSION з'являється номер версії, для якої ще немає релізу
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: KSTAR-Boiler-apk
+
       - name: Publish release
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
+          SIGNED: ${{ needs.build.outputs.signed }}
         run: |
           V="$(tr -d ' \n' < android/VERSION)"
+          if [ "$SIGNED" != true ]; then echo "No release signing key – not publishing"; exit 0; fi
           if gh release view "v$V" >/dev/null 2>&1; then echo "Release v$V exists"; exit 0; fi
-          if [ -z "$BOILER_KEY_PASS" ] || [ ! -f android/release.p12 ]; then echo "No release signing key – not publishing"; exit 0; fi
           # опис змін версії (android/notes/<версія>.md) + інструкція встановлення
           { [ -f "android/notes/$V.md" ] && cat "android/notes/$V.md" && echo; cat android/RELEASE_NOTES.md; } > /tmp/notes.md
           gh release create "v$V" KSTAR-Boiler.apk --target "$GITHUB_SHA" --latest --title "KSTAR Бойлер для Android $V" --notes-file /tmp/notes.md
 
-      # журнал збирання – в окрему гілку ci-log, щоб його можна було прочитати без входу в GitHub
+  # журнал збирання – в окрему гілку ci-log, щоб його можна було прочитати без входу в GitHub
+  reports:
+    needs: [build, release]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: build-log
+          path: in
+
       - name: Save build log
-        if: always()
+        env:
+          TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/ci && cp build.log /tmp/ci/ 2>/dev/null || echo "no build.log" > /tmp/ci/build.log
-          echo "${{ job.status }} run=${{ github.run_number }} ref=${{ github.ref }} sha=${{ github.sha }}" > /tmp/ci/status
+          mkdir -p /tmp/ci && cp in/build.log /tmp/ci/ 2>/dev/null || echo "no build.log" > /tmp/ci/build.log
+          echo "build=${{ needs.build.result }} release=${{ needs.release.result }} run=${{ github.run_number }} ref=${{ github.ref }} sha=${{ github.sha }}" > /tmp/ci/status
           cd /tmp/ci && git init -q && git checkout -q -b ci-log && git add . \
             && git -c user.name=ci -c user.email=ci@localhost commit -qm "log ${{ github.run_number }}" \
-            && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-log
+            && git push -qf "https://x-access-token:$TOKEN@github.com/${{ github.repository }}" ci-log
