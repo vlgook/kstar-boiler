@@ -66,6 +66,10 @@ class RulesTest {
         assertEquals(75, Rules.offThreshold(scheduled.copy(loadW = 5000.0), cfg).first)
     }
 
+    @Test fun `розрахований поріг не падає при некоректному резерві вище socOn - 5`() {
+        assertEquals(80, Rules.offThreshold(scheduled, cfg.copy(reserveSoc = 80)).first)
+    }
+
     @Test fun `без даних про навантаження діє звичайний поріг`() {
         assertEquals(40, Rules.offThreshold(scheduled.copy(loadW = Double.NaN), cfg).first)
     }

@@ -77,7 +77,8 @@ object Rules {
         if (i.schedEnd > i.now && !i.loadW.isNaN() && c.capKwh > 0) {
             val hours = (i.schedEnd - i.now) / 3_600_000.0
             val need = i.loadW / 1000.0 * hours / c.capKwh * 100.0
-            val off = Math.ceil(c.reserveSoc + need).toInt().coerceIn(c.reserveSoc, c.socOn - 5)
+            val hi = maxOf(c.reserveSoc, c.socOn - 5)
+            val off = Math.ceil(c.reserveSoc + need).toInt().coerceIn(c.reserveSoc, hi)
             val left = ((i.schedEnd - i.now + 59_999) / 60_000).toInt()
             return off to "без мережі за графіком, до кінця ${left / 60} год ${left % 60} хв, дому треба ~${fmt(need)}%"
         }

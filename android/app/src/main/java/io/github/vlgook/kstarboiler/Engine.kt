@@ -29,16 +29,18 @@ object Engine {
         var dataOk = false
         var island = false
         var soc = Double.NaN
+        var tData = 0L
         var ksErr = ""
         if (p.token.isEmpty() || p.cid.isEmpty()) ksErr = "Увійдіть у KSTAR Sync"
         else try {
             val l = Kstar(p.token).live(p.cid, p.tz)
-            soc = l.soc; island = l.island
-            dataOk = l.tData > 0 && now - l.tData <= 15 * 60_000L && !soc.isNaN()
+            soc = l.soc; island = l.island; tData = l.tData
+            dataOk = l.tData > 0 && now - l.tData <= 15 * 60_000L && soc.isFinite()
             if (!dataOk) ksErr = if (l.tData > 0) "Станція не передає дані з ${hm(l.tData)}" else "Станція не передає дані"
-            snap.put("soc", soc).put("island", island).put("tData", l.tData)
-            if (!l.load.isNaN()) snap.put("load", l.load)
-            if (!l.pv.isNaN()) snap.put("pv", l.pv)
+            if (soc.isFinite()) snap.put("soc", soc)
+            snap.put("island", island).put("tData", l.tData)
+            if (l.load.isFinite()) snap.put("load", l.load)
+            if (l.pv.isFinite()) snap.put("pv", l.pv)
         } catch (e: Kstar.AuthException) {
             ksErr = "Сесія KSTAR Sync завершилась – увійдіть знову"
         } catch (e: Exception) {
@@ -88,32 +90,38 @@ object Engine {
             st.put("lastIsland", island)
         }
 
-        // навантаження дому без бойлера: згладжене середнє, щоб поріг не стрибав від чайника
-        val rawLoad = snap.optDouble("load", Double.NaN)
-        var loadNoBoiler = Double.NaN
-        if (!rawLoad.isNaN()) {
-            val lastOn = st.optBoolean("lastCmd", false)
-            val x = maxOf(0.0, rawLoad - (if (lastOn) p.boilerW else 0))
-            val prevAvg = st.optDouble("loadAvg", Double.NaN)
-            loadNoBoiler = if (prevAvg.isNaN()) x else prevAvg * 0.6 + x * 0.4
-            st.put("loadAvg", loadNoBoiler)
-        }
-
         // ---- розетка ----
         val pr = Plug.read(ctx)
         var plugOn = pr.on
+        // хмара оновлює стан із затримкою: одразу після нашої команди не перекриваємо її старим статусом
+        if (pr.via == "cloud" && st.has("lastCmd") && now - st.optLong("lastCmdAt", 0) < 15_000L) {
+            plugOn = st.getBoolean("lastCmd")
+        }
         if (plugOn != null) {
             // ручне втручання: стан відрізняється від нашої останньої команди, а розетка була на зв'язку й минулого циклу
             val seenRecently = now - st.optLong("plugSeenAt", 0) < (p.pollMin + 3) * 60_000L
             if (act && st.has("lastCmd") && plugOn != st.getBoolean("lastCmd") && now - st.optLong("lastCmdAt", 0) > 90_000L && seenRecently) {
                 val until = now + p.overrideH * 3600_000L
                 st.put("ovOn", plugOn).put("ovUntil", until)
+                st.put("lastCmd", plugOn).put("lastCmdAt", now)
                 val msg = "Розетку " + (if (plugOn) "увімкнули" else "вимкнули") + " вручну. Автоматика повернеться о ${hm(until)}"
                 p.addLog(msg)
                 Notify.post(ctx, Notify.CH_ALERTS, N_MANUAL, "Ручне керування бойлером", msg)
+            } else if (!st.has("lastCmd")) {
+                st.put("lastCmd", plugOn).put("lastCmdAt", now)
             }
-            if (!st.has("lastCmd") || st.has("ovOn")) st.put("lastCmd", plugOn).put("lastCmdAt", st.optLong("lastCmdAt", now))
             st.put("plugSeenAt", now)
+        }
+
+        // навантаження дому без бойлера: згладжене середнє, оновлюється лише на новому свіжому записі станції
+        val rawLoad = snap.optDouble("load", Double.NaN)
+        val prevAvg = st.optDouble("loadAvg", Double.NaN)
+        var loadNoBoiler = prevAvg
+        if (dataOk && rawLoad.isFinite() && (prevAvg.isNaN() || tData != st.optLong("loadAvgAt", 0))) {
+            val boilerOn = plugOn ?: st.optBoolean("lastCmd", false)
+            val x = maxOf(0.0, rawLoad - (if (boilerOn) p.boilerW else 0))
+            loadNoBoiler = if (prevAvg.isNaN()) x else prevAvg * 0.6 + x * 0.4
+            st.put("loadAvg", loadNoBoiler).put("loadAvgAt", tData)
         }
 
         // ---- рішення ----
@@ -156,7 +164,7 @@ object Engine {
         }
         snap.put("plugErr", plugErr).put("via", pr.via)
         if (plugOn != null) snap.put("plugOn", plugOn)
-        pr.powerW?.let { snap.put("powerW", it) }
+        pr.powerW?.takeIf { it.isFinite() }?.let { snap.put("powerW", it) }
         if (ovOn != null) snap.put("ovOn", ovOn).put("ovUntil", st.optLong("ovUntil"))
 
         // ---- помилки: сповіщення один раз, поки помилка не зміниться ----
@@ -167,13 +175,17 @@ object Engine {
 
         // ---- коли прокидатися наступного разу ----
         var wake = now + p.pollMin.coerceIn(2, 5) * 60_000L
-        fun soonest(t: Long) { if (t > now + 15_000L && t < wake) wake = t }
+        fun soonest(t: Long) { if (t > now && t < wake) wake = maxOf(t, now + 15_000L) }
         // прокинутися за leadMin до кінця поточного вікна відключення (мережа має з'явитися)
         outs.firstOrNull { now >= it[0] && now <= it[1] + tol }?.let {
-            soonest(it[1] - p.leadMin * 60_000L)
+            val leadAt = it[1] - p.leadMin * 60_000L
+            if (p.leadMin > 0 && now < leadAt) soonest(leadAt + 2_000L)
             soonest(it[1] + tol + 5_000L)
         }
-        if (next != null) soonest(next[1] - p.leadMin * 60_000L)
+        if (next != null && p.leadMin > 0) {
+            val leadAt = next[1] - p.leadMin * 60_000L
+            if (now < leadAt) soonest(leadAt + 2_000L)
+        }
         val pu = st.optLong("pauseUntil", 0)
         if (pu > now) soonest(pu + 5_000L)
         if (ovOn != null) soonest(st.optLong("ovUntil") + 5_000L)

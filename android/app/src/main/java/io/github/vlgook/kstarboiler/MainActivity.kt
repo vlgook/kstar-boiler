@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var reasonLine: TextView
     private lateinit var details: TextView
     private lateinit var warnLine: TextView
+    private lateinit var manualNote: TextView
     // інше
     private lateinit var logView: TextView
     private lateinit var roleSw: MaterialSwitch
@@ -72,7 +73,7 @@ class MainActivity : AppCompatActivity() {
     private val backupOut = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) Thread {
             val msg = try { "Бекап збережено: ${Backup.export(applicationContext, uri)} налаштувань" } catch (e: Exception) { "Бекап не збережено: ${e.message}" }
-            runOnUiThread { toast(msg) }
+            runOnUiThread { if (!isFinishing && !isDestroyed) toast(msg) }
         }.start()
     }
     private val backupIn = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -84,7 +85,7 @@ class MainActivity : AppCompatActivity() {
                 Thread {
                     try {
                         val n = Backup.restore(applicationContext, uri)
-                        runOnUiThread { toast("Відновлено $n налаштувань"); recreate() }
+                        runOnUiThread { if (!isFinishing && !isDestroyed) { toast("Відновлено $n налаштувань"); recreate() } }
                     } catch (e: Exception) { runOnUiThread { alert("Відновлення", e.message ?: e.toString()) } }
                 }.start()
             }.show()
@@ -120,7 +121,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshNow() {
         if (p.controller) {
             ControlService.running?.tick() ?: ControlService.start(applicationContext)
-        } else Thread { try { Engine.cycle(applicationContext, false) } catch (e: Exception) {}; runOnUiThread { render() } }.start()
+        } else Thread { try { Engine.cycle(applicationContext, false) } catch (e: Exception) {}; runOnUiThread { if (!isFinishing && !isDestroyed) render() } }.start()
     }
 
     // ---------------- розмітка ----------------
@@ -189,7 +190,8 @@ class MainActivity : AppCompatActivity() {
             addView(row(tonal("Оновити") { refreshNow(); toast("Оновлюю…") }))
         }
         card(colState, "Ручне керування").content().apply {
-            addView(note("Має пріоритет над правилами на ${p.overrideH} год. Ручне «увімкнути» без мережі знімається при SoC ≤ ${p.floorSoc}%."))
+            manualNote = note("")
+            addView(manualNote)
             addView(row(filled("Увімкнути") { manual(true) }, tonal("Вимкнути") { manual(false) }))
             addView(row(outlined("Повернути автоматику") { manual(null) }))
         }
@@ -380,7 +382,11 @@ class MainActivity : AppCompatActivity() {
     private fun manual(on: Boolean?) {
         Thread {
             Engine.manual(applicationContext, on, p.overrideH)
-            runOnUiThread { toast(when (on) { true -> "Увімкнено вручну"; false -> "Вимкнено вручну"; null -> "Автоматику повернуто" }); refreshNow() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                toast(when (on) { true -> "Увімкнено вручну"; false -> "Вимкнено вручну"; null -> "Автоматику повернуто" })
+                refreshNow()
+            }
         }.start()
     }
 
@@ -389,28 +395,36 @@ class MainActivity : AppCompatActivity() {
         return if (v == null || v < min || v > max) null else v
     }
 
-    private fun save() {
+    private fun failSave(msg: String): Boolean {
+        toast(msg)
+        return false
+    }
+
+    private fun save(): Boolean {
         val socOn = num("socOn", 5, 100); val socOff = num("socOff", 0, 95)
         val pause = num("pauseMin", 0, 180); val lead = num("leadMin", 0, 120)
         val ov = num("overrideH", 1, 24); val floor = num("floorSoc", 0, 90); val poll = num("pollMin", 2, 5)
-        if (socOn == null || socOff == null || socOff >= socOn) return toast("Пороги SoC: вимкнення має бути нижчим за ввімкнення")
-        if (pause == null || lead == null || ov == null || floor == null || poll == null) return toast("Перевірте числові поля (опитування 2–5 хв)")
+        if (socOn == null || socOff == null || socOff >= socOn) return failSave("Пороги SoC: вимкнення має бути нижчим за ввімкнення")
+        if (pause == null || lead == null || ov == null || floor == null || poll == null) return failSave("Перевірте числові поля (опитування 2–5 хв)")
         val offU = num("socOffUnsched", 0, 95); val pauseU = num("pauseUnschedMin", 0, 240); val tol = num("tolMin", 0, 120)
         val cap = num("capKwh", 1, 500); val res = num("reserveSoc", 0, 90); val bw = num("boilerW", 100, 10000)
-        if (offU == null || offU >= socOn) return toast("Поріг аварійного відключення має бути нижчим за поріг ввімкнення")
-        if (pauseU == null || tol == null || cap == null || res == null || bw == null) return toast("Перевірте числові поля")
-        if (res >= socOn - 5) return toast("Резерв АКБ має бути щонайменше на 5% нижчим за поріг ввімкнення")
+        if (offU == null || offU >= socOn) return failSave("Поріг аварійного відключення має бути нижчим за поріг ввімкнення")
+        if (pauseU == null || tol == null || cap == null || res == null || bw == null) return failSave("Перевірте числові поля")
+        if (res >= socOn - 5) return failSave("Резерв АКБ має бути щонайменше на 5% нижчим за поріг ввімкнення")
         val sg = num("shortGridH", 0, 24); val ps = num("pauseShortMin", 0, 240)
-        if (sg == null || ps == null) return toast("Перевірте числові поля короткого проміжку мережі")
+        if (sg == null || ps == null) return failSave("Перевірте числові поля короткого проміжку мережі")
+        val gpvUrl = edits["gpvUrl"]!!.text.toString().trim().ifBlank { Prefs.DEFAULT_GPV_URL }
+        if (!gpvUrl.startsWith("https://")) return failSave("Файл графіка має починатися з https://")
+        val ver = edits["plugVer"]!!.text.toString().trim()
+        if (ver.isNotEmpty() && ver !in listOf("3.3", "3.4", "3.5")) return failSave("Версія протоколу: 3.3, 3.4 або 3.5")
+        val key = edits["localKey"]!!.text.toString().trim()
+        if (key.isNotEmpty() && key.toByteArray(Charsets.UTF_8).size != 16) return failSave("local_key має бути 16 символів")
+
         p.shortGridH = sg; p.pauseShortMin = ps
         p.socOffUnsched = offU; p.pauseUnschedMin = pauseU; p.tolMin = tol; p.capKwh = cap; p.reserveSoc = res; p.boilerW = bw
-        val ver = edits["plugVer"]!!.text.toString().trim()
-        if (ver.isNotEmpty() && ver !in listOf("3.3", "3.4", "3.5")) return toast("Версія протоколу: 3.3, 3.4 або 3.5")
-        val key = edits["localKey"]!!.text.toString().trim()
-        if (key.isNotEmpty() && key.toByteArray().size != 16) return toast("local_key має бути 16 символів")
         p.socOn = socOn; p.socOff = socOff; p.pauseMin = pause; p.leadMin = lead
         p.overrideH = ov; p.floorSoc = floor; p.pollMin = poll
-        p.gpvUrl = edits["gpvUrl"]!!.text.toString().ifBlank { Prefs.DEFAULT_GPV_URL }
+        p.gpvUrl = gpvUrl
         p.gpvGroup = edits["gpvGroup"]!!.text.toString().ifBlank { "GPV4.1" }
         val host = TuyaCloud.HOSTS[hostIdx].first
         val id = edits["tuyaId"]!!.text.toString(); val sec = edits["tuyaSecret"]!!.text.toString()
@@ -422,17 +436,20 @@ class MainActivity : AppCompatActivity() {
         p.localKey = key
         p.p.edit().putLong("localFailAt", 0).apply()
         p.addLog("Налаштування збережено")
+        renderSettings()
         toast("Збережено")
         refreshNow()
+        return true
     }
 
     /** Список пристроїв із хмари: вибрана розетка дає ID і local_key. */
     private fun findDevices() {
-        save()
+        if (!save()) return
         Thread {
             try {
                 val list = TuyaCloud(p).devices()
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     if (list.isEmpty()) toast("У проєкті немає пристроїв. Прив'яжіть акаунт Smart Life: Devices → Link App Account")
                     else MaterialAlertDialogBuilder(this).setTitle("Розетка бойлера")
                         .setItems(list.map { "${it.name}" + (if (it.online) "" else " (офлайн)") + "\n${it.product}" }.toTypedArray()) { _, i ->
@@ -456,7 +473,7 @@ class MainActivity : AppCompatActivity() {
             if (p.devId.isEmpty()) sb.append("Розетку не вибрано: «Знайти розетки».\n")
             else {
                 sb.append("ID: ${p.devId}\n\n")
-                if (p.localKey.length == 16) {
+                if (p.localKey.toByteArray(Charsets.UTF_8).size == 16) {
                     try {
                         val f = Plug.discover(applicationContext, p.devId)
                         sb.append(if (f != null) "Оголошення в мережі: ${f.ip}, протокол ${f.version}\n" else "Оголошень розетки не почуто (інша мережа або вимкнений broadcast)\n")
@@ -507,6 +524,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSettings() {
+        manualNote.text = "Має пріоритет над правилами на ${p.overrideH} год. Ручне «увімкнути» без мережі знімається при SoC ≤ ${p.floorSoc}%."
         stationText.text = if (p.token.isEmpty()) "Вхід не виконано" else "Станція: ${p.stationName.ifEmpty { p.sid }}"
         plugText.text = if (p.devId.isEmpty()) "Розетку не вибрано" else "${p.devName.ifEmpty { "Розетка" }} · ${p.devId}"
     }
@@ -570,7 +588,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-    private fun alert(t: String, m: String) { MaterialAlertDialogBuilder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show() }
+    private fun alert(t: String, m: String) {
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show()
+    }
 
     companion object {
         val TABS = listOf("Стан", "Правила", "Підключення", "Журнал")

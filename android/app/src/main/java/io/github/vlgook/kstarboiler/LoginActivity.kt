@@ -30,7 +30,7 @@ class LoginActivity : ComponentActivity() {
 
     private val poll = object : Runnable {
         override fun run() {
-            if (done) return
+            if (done || isFinishing || isDestroyed) return
             web.evaluateJavascript(js) { r ->
                 val tok = try { JSONArray("[$r]").optString(0) } catch (e: Exception) { "" }
                 if (tok.isNotEmpty() && tok != "null" && tok !in bad && !done) onToken(tok)
@@ -54,11 +54,14 @@ class LoginActivity : ComponentActivity() {
         }
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.allowFileAccess = false
+        web.settings.allowContentAccess = false
         CookieManager.getInstance().setAcceptCookie(true)
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: android.webkit.WebResourceRequest): Boolean {
+                val scheme = req.url.scheme ?: ""
                 val host = req.url.host ?: ""
-                return !(host == "ksdatacloud.com" || host.endsWith(".ksdatacloud.com"))
+                return !(scheme == "https" && (host == "ksdatacloud.com" || host.endsWith(".ksdatacloud.com")))
             }
         }
         web.loadUrl("https://sync.ksdatacloud.com/")
@@ -69,21 +72,23 @@ class LoginActivity : ComponentActivity() {
     private fun onToken(tok: String) {
         done = true
         val p = Prefs(this)
-        p.token = tok
         Thread {
             try {
                 val api = Kstar(tok)
                 val list = api.stations()
                 if (list.isEmpty()) throw Exception("У акаунті немає станцій")
+                p.token = tok
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     if (list.size == 1 || list.any { it.sid == p.sid }) pick(api, list.firstOrNull { it.sid == p.sid } ?: list[0])
                     else AlertDialog.Builder(this).setTitle("Станція")
                         .setItems(list.map { it.name }.toTypedArray()) { _, i -> pick(api, list[i]) }
                         .setCancelable(false).show()
                 }
             } catch (e: Exception) {
-                bad.add(tok)
                 runOnUiThread {
+                    bad.add(tok)
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     if (e !is Kstar.AuthException) Toast.makeText(this, "KSTAR: ${e.message}", Toast.LENGTH_LONG).show()
                     done = false
                     h.postDelayed(poll, 3000)
@@ -99,12 +104,18 @@ class LoginActivity : ComponentActivity() {
                 val p = Prefs(this)
                 p.sid = i.sid; p.cid = i.cid; p.tz = i.tz; p.stationName = i.name.ifEmpty { st.name }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     Toast.makeText(this, "Станція: ${p.stationName}", Toast.LENGTH_SHORT).show()
                     setResult(RESULT_OK)
                     finish()
                 }
             } catch (e: Exception) {
-                runOnUiThread { Toast.makeText(this, "KSTAR: ${e.message}", Toast.LENGTH_LONG).show(); done = false; h.postDelayed(poll, 3000) }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    Toast.makeText(this, "KSTAR: ${e.message}", Toast.LENGTH_LONG).show()
+                    done = false
+                    h.postDelayed(poll, 3000)
+                }
             }
         }.start()
     }

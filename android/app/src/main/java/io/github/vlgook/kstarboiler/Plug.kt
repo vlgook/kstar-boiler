@@ -29,7 +29,8 @@ object Plug {
             // у режимі auto після невдалої локальної спроби 10 хв ідемо одразу в хмару (телефон, мабуть, не вдома)
             val backoff = p.plugMode == "auto" && p.tuyaId.isNotEmpty() &&
                 System.currentTimeMillis() - p.p.getLong("localFailAt", 0) < 10 * 60_000L
-            if (p.localKey.length == 16 && onWifi(ctx) && !backoff) {
+            val hasKey = p.localKey.toByteArray(Charsets.UTF_8).size == 16
+            if (hasKey && onWifi(ctx) && !backoff) {
                 try {
                     val v = local(ctx, p, target)
                     p.p.edit().putLong("localFailAt", 0).apply()
@@ -40,7 +41,7 @@ object Plug {
                     errs.add("локально: " + (e.message ?: e.javaClass.simpleName))
                 }
             } else if (p.plugMode == "local") {
-                errs.add(if (p.localKey.length != 16) "немає local_key" else "телефон не в Wi-Fi")
+                errs.add(if (!hasKey) "немає local_key" else "телефон не в Wi-Fi")
             }
         }
         if (p.plugMode != "local") {

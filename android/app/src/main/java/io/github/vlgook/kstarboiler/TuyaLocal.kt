@@ -42,17 +42,19 @@ class TuyaLocal(
         require(ver == "3.3" || ver == "3.4" || ver == "3.5") { "Непідтримувана версія протоколу $ver" }
     }
 
-    private class Frame(val cmd: Int, val payload: ByteArray)
+    private class Frame(val cmd: Int, val payload: ByteArray, val ret: Int = 0)
 
     /** Стан реле (DP [dp]) або null, якщо розетка не повідомила його. */
     fun status(): Boolean? = session { out, inp ->
         if (ver == "3.3") {
-            val q = "{\"gwId\":\"$devId\",\"devId\":\"$devId\",\"uid\":\"$devId\",\"t\":\"${now()}\"}"
+            val q = JSONObject().put("gwId", devId).put("devId", devId).put("uid", devId).put("t", now().toString()).toString()
             send(out, DP_QUERY, q)
             val r = collect(inp, 4000, stopOnDps = true)
             if (r.text.contains("data unvalid")) {
                 // так звані device22: стан запитується командою CONTROL_NEW із переліком DP
-                send(out, CONTROL_NEW, "{\"devId\":\"$devId\",\"uid\":\"$devId\",\"t\":\"${now()}\",\"dps\":{\"$dp\":null}}")
+                val q2 = JSONObject().put("devId", devId).put("uid", devId).put("t", now().toString())
+                    .put("dps", JSONObject().put(dp, JSONObject.NULL)).toString()
+                send(out, CONTROL_NEW, q2)
                 collect(inp, 4000, stopOnDps = true).value
             } else r.value
         } else {
@@ -64,9 +66,13 @@ class TuyaLocal(
     /** Перемикає реле. Повертає стан, який підтвердила розетка, або [on], якщо прийшло лише підтвердження команди. */
     fun set(on: Boolean): Boolean? = session { out, inp ->
         if (ver == "3.3") {
-            send(out, CONTROL, "{\"devId\":\"$devId\",\"uid\":\"$devId\",\"t\":\"${now()}\",\"dps\":{\"$dp\":$on}}")
+            val q = JSONObject().put("devId", devId).put("uid", devId).put("t", now().toString())
+                .put("dps", JSONObject().put(dp, on)).toString()
+            send(out, CONTROL, q)
         } else {
-            send(out, CONTROL_NEW, "{\"protocol\":5,\"t\":${now()},\"data\":{\"dps\":{\"$dp\":$on}}}")
+            val q = JSONObject().put("protocol", 5).put("t", now())
+                .put("data", JSONObject().put("dps", JSONObject().put(dp, on))).toString()
+            send(out, CONTROL_NEW, q)
         }
         val r = collect(inp, 4000, stopOnDps = true)
         r.value ?: if (r.acked) on else null
@@ -96,10 +102,10 @@ class TuyaLocal(
         val until = System.currentTimeMillis() + 5000
         do { f = readFrame(inp) } while (f.cmd != SESS_KEY_NEG_RESP && System.currentTimeMillis() < until)
         if (f.cmd != SESS_KEY_NEG_RESP) throw Exception("Tuya: розетка не відповіла на узгодження ключа")
-        val p = if (ver == "3.4") ecbDecrypt(realKey, f.payload) else f.payload
+        val p = if (ver == "3.4") ecbDecrypt(realKey, f.payload, unpad = f.payload.size > 48) else f.payload
         if (p.size < 48) throw KeyException("Tuya: неочікувана відповідь узгодження (${p.size} байт) – перевірте local_key і версію")
         val remote = p.copyOfRange(0, 16)
-        if (!hmac(realKey, local).contentEquals(p.copyOfRange(16, 48))) throw KeyException("Tuya: local_key не підходить")
+        if (!MessageDigest.isEqual(hmac(realKey, local), p.copyOfRange(16, 48))) throw KeyException("Tuya: local_key не підходить")
         out.write(encode(SESS_KEY_NEG_FINISH, hmac(realKey, remote))); out.flush()
         val x = ByteArray(16) { (local[it].toInt() xor remote[it].toInt()).toByte() }
         key = if (ver == "3.4") ecbEncrypt(realKey, x, pad = false)
@@ -119,7 +125,7 @@ class TuyaLocal(
         val all = StringBuilder()
         while (System.currentTimeMillis() < until) {
             val f = try { readFrame(inp) } catch (e: SocketTimeoutException) { break } catch (e: EOFException) { break }
-            if (f.cmd == CONTROL || f.cmd == CONTROL_NEW) acked = true
+            if ((f.cmd == CONTROL || f.cmd == CONTROL_NEW) && f.ret == 0) acked = true
             val txt = decodePayload(f.payload) ?: continue
             all.append(txt).append('\n')
             val v = dpValue(txt, dp)
@@ -184,8 +190,12 @@ class TuyaLocal(
             val tail = if (ver == "3.3") 8 else 36
             if (len < tail) return Frame(cmd, ByteArray(0))
             var payload = body.copyOfRange(0, len - tail)
-            if (payload.size >= 4) payload = payload.copyOfRange(4, payload.size) // код повернення
-            return Frame(cmd, payload)
+            var ret = 0
+            if (payload.size >= 4) {
+                ret = ByteBuffer.wrap(payload, 0, 4).int
+                payload = payload.copyOfRange(4, payload.size) // код повернення
+            }
+            return Frame(cmd, payload, ret)
         } else {
             val hdr = ByteArray(14).also { inp.readFully(it) }   // unknown(2) seq(4) cmd(4) len(4)
             val bb = ByteBuffer.wrap(hdr)
@@ -197,8 +207,12 @@ class TuyaLocal(
             val enc = body.copyOfRange(12, len)
             val k = if (cmd == SESS_KEY_NEG_RESP) realKey else key
             var raw = gcmDecrypt(k, iv, hdr, enc)
-            if (raw.size >= 4) raw = raw.copyOfRange(4, raw.size)
-            return Frame(cmd, raw)
+            var ret = 0
+            if (raw.size >= 4) {
+                ret = ByteBuffer.wrap(raw, 0, 4).int
+                raw = raw.copyOfRange(4, raw.size)
+            }
+            return Frame(cmd, raw, ret)
         }
     }
 
@@ -257,10 +271,11 @@ class TuyaLocal(
             return Cipher.getInstance("AES/ECB/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(k, "AES")) }.doFinal(data)
         }
 
-        fun ecbDecrypt(k: ByteArray, d: ByteArray): ByteArray {
+        fun ecbDecrypt(k: ByteArray, d: ByteArray, unpad: Boolean = true): ByteArray {
             val n = d.size - d.size % 16
             if (n == 0) return ByteArray(0)
             val p = Cipher.getInstance("AES/ECB/NoPadding").apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES")) }.doFinal(d, 0, n)
+            if (!unpad) return p
             val pad = p.last().toInt() and 0xFF
             return if (pad in 1..16 && p.size >= pad && (p.size - pad until p.size).all { (p[it].toInt() and 0xFF) == pad }) p.copyOfRange(0, p.size - pad) else p
         }
@@ -294,6 +309,7 @@ class TuyaLocal(
             val socks = listOf(6667, 6666).mapNotNull { port ->
                 try { DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 500; bind(InetSocketAddress(port)) } } catch (e: Exception) { null }
             }
+            if (socks.isEmpty()) return null
             try {
                 val until = System.currentTimeMillis() + ms
                 val buf = ByteArray(2048)
