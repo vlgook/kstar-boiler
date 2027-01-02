@@ -24,6 +24,7 @@ class Prefs(ctx: Context) {
                     // ключі вже в окремому файлі: застосунок працював на цьому телефоні з версії 1.4.1 (цей файл у бекап не йде)
                     val ranHere = sec.all.isNotEmpty()
                     moveSecrets()
+                    encryptSecrets()
                     moveController(ctx, ranHere)
                     migrated = true
                 }
@@ -55,12 +56,29 @@ class Prefs(ctx: Context) {
         val ed = sec.edit()
         for (k in old) {
             when (val v = all[k]) {
-                is String -> if (!sec.contains(k)) ed.putString(k, v)
+                is String -> if (!sec.contains(k)) ed.putString(k, SecretBox.encrypt(v.trim()))
                 is Long -> if (!sec.contains(k)) ed.putLong(k, v)
             }
         }
         // спершу записуємо в новий файл, лише потім прибираємо зі старого
         if (ed.commit()) p.edit().apply { old.forEach { remove(it) } }.commit()
+    }
+
+    /** Прозоро шифрує наявні відкриті секрети у `boiler_secrets` ключем Android Keystore. */
+    private fun encryptSecrets() {
+        val all = sec.all
+        val ed = sec.edit()
+        var changed = false
+        for (k in SECRET_KEYS) {
+            val v = all[k] as? String ?: continue
+            if (v.isEmpty() || SecretBox.isEncrypted(v)) continue
+            val enc = SecretBox.encrypt(v)
+            if (SecretBox.isEncrypted(enc)) {
+                ed.putString(k, enc)
+                changed = true
+            }
+        }
+        if (changed) ed.commit()
     }
 
     private fun s(k: String, d: String = "") = p.getString(k, d) ?: d
@@ -148,11 +166,12 @@ class Prefs(ctx: Context) {
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) = ps(k, value.trim())
     }
 
-    /** Як [str], але у файлі ключів, що не потрапляє в бекап. */
+    /** Як [str], але у файлі ключів, зашифрованому Android Keystore і виключеному з бекапів. */
     private fun secStr(k: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {
-        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = sec.getString(k, "") ?: ""
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) =
+            SecretBox.decrypt(sec.getString(k, "") ?: "")
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) =
-            sec.edit().putString(k, value.trim()).apply()
+            sec.edit().putString(k, SecretBox.encrypt(value.trim())).apply()
     }
 
     private fun int(k: String, d: Int) = object : kotlin.properties.ReadWriteProperty<Any?, Int> {

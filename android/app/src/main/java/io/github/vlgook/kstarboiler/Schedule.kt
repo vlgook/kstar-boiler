@@ -50,20 +50,33 @@ object Schedule {
         for (k in data.keys()) {
             val day = k.toLongOrNull() ?: continue
             val h = data.optJSONObject(k)?.optJSONObject(g) ?: continue
-            val date = Instant.ofEpochSecond(day).atZone(KYIV).toLocalDate()
             for (i in 1..24) {
-                val (a, b) = when (h.optString(i.toString())) {
-                    "no" -> 0 to 60; "first" -> 0 to 30; "second" -> 30 to 60; else -> continue
-                }
-                val startDt = date.atTime(i - 1, a)
-                val endDt = if (b == 60) date.atTime(i - 1, 0).plusHours(1) else date.atTime(i - 1, b)
-                val startMs = startDt.atZone(KYIV).toInstant().toEpochMilli()
-                val endMs = endDt.atZone(KYIV).toInstant().toEpochMilli()
-                if (endMs > startMs) out.add(longArrayOf(startMs, endMs))
+                slotInterval(day, i, h.optString(i.toString()))?.let { out.add(it) }
             }
         }
+        return merge(out)
+    }
+
+    /** Інтервал відключення [початок, кінець] у мс для слота години 1..24 з урахуванням DST у Europe/Kyiv. */
+    fun slotInterval(dayEpochSec: Long, hour1to24: Int, state: String): LongArray? {
+        val (a, b) = when (state) {
+            "no" -> 0 to 60; "first" -> 0 to 30; "second" -> 30 to 60; else -> return null
+        }
+        val date = Instant.ofEpochSecond(dayEpochSec).atZone(KYIV).toLocalDate()
+        val startDt = date.atTime(hour1to24 - 1, a)
+        val endDt = if (b == 60) date.atTime(hour1to24 - 1, 0).plusHours(1) else date.atTime(hour1to24 - 1, b)
+        val startMs = startDt.atZone(KYIV).toInstant().toEpochMilli()
+        val endMs = endDt.atZone(KYIV).toInstant().toEpochMilli()
+        return if (endMs > startMs) longArrayOf(startMs, endMs) else null
+    }
+
+    /** Сортує й зливає суміжні або перекривні інтервали [початок, кінець]. */
+    fun merge(intervals: List<LongArray>): List<LongArray> {
         val m = mutableListOf<LongArray>()
-        out.sortedBy { it[0] }.forEach { v -> val l = m.lastOrNull(); if (l != null && v[0] <= l[1]) l[1] = maxOf(l[1], v[1]) else m.add(v.copyOf()) }
+        intervals.sortedBy { it[0] }.forEach { v ->
+            val l = m.lastOrNull()
+            if (l != null && v[0] <= l[1]) l[1] = maxOf(l[1], v[1]) else m.add(v.copyOf())
+        }
         return m
     }
 
