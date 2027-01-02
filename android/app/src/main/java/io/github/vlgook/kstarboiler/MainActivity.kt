@@ -386,6 +386,7 @@ class MainActivity : AppCompatActivity() {
             Engine.manual(applicationContext, on, p.overrideH)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                render()
                 toast(when (on) { true -> "Увімкнено вручну"; false -> "Вимкнено вручну"; null -> "Автоматику повернуто" })
                 refreshNow()
             }

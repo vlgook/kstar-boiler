@@ -47,8 +47,9 @@ class BoilerTile : TileService() {
     override fun onTileResourcesRequest(req: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> =
         immediate(ResourceBuilders.Resources.Builder().setVersion(RES_VERSION).build())
 
-    /** Плитку відкрили: просимо телефон про свіжий стан. */
+    /** Плитку відкрили: підтягуємо останній кеш Data Layer і просимо телефон про свіжий стан. */
     override fun onTileEnterEvent(req: EventBuilders.TileEnterEvent) {
+        Link.pullCached(this)
         Link.send(this, "refresh")
     }
 
