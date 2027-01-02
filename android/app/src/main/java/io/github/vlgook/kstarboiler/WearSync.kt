@@ -2,15 +2,18 @@ package io.github.vlgook.kstarboiler
 
 import android.content.Context
 import android.os.PowerManager
+import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /**
  * Зв'язок із плиткою на годиннику (Wear OS Data Layer).
- * Телефон після кожного циклу кладе короткий знімок стану в /boiler/status,
+ * Телефон після кожного циклу й ручної команди надсилає короткий знімок стану в /boiler/status
+ * (повідомленням для миттєвого оновлення + Data Layer як постійний кеш),
  * годинник надсилає команди в /boiler/cmd: on, off (ручний режим), auto (повернути правила), refresh.
  */
 class WearSync : WearableListenerService() {
@@ -32,7 +35,7 @@ class WearSync : WearableListenerService() {
                     "off" -> Engine.manual(ctx, false, p.overrideH)
                     "auto" -> Engine.manual(ctx, null, p.overrideH)
                 }
-                // свіжий цикл: він же надішле новий стан на годинник
+                // свіжий цикл: оновить SoC/графік і надішле повний стан на годинник
                 val svc = ControlService.running
                 if (p.controller && svc != null) {
                     svc.tick()
@@ -56,9 +59,12 @@ class WearSync : WearableListenerService() {
         /** Короткий стан для годинника. Помилки Data Layer (немає годинника чи сервісів Google) ігноруються. */
         fun push(ctx: Context, s: JSONObject) {
             try {
+                val app = ctx.applicationContext
+                val ts = s.optLong("wearT", 0L).let { if (it > 0L) it else System.currentTimeMillis() }
                 val soc = if (s.has("soc")) s.optDouble("soc", Double.NaN) else Double.NaN
                 val w = JSONObject()
                     .put("at", s.optLong("at"))
+                    .put("t", ts)
                     .put("soc", if (soc.isFinite()) soc.toInt() else -1)
                     .put("island", s.optBoolean("island"))
                     .put("dataOk", s.optBoolean("dataOk"))
@@ -66,11 +72,25 @@ class WearSync : WearableListenerService() {
                     .put("ov", s.has("ovOn"))
                     .put("ovUntil", s.optLong("ovUntil"))
                     .put("reason", short(s))
+                val json = w.toString()
+                // 1. Миттєва доставка повідомленням (без затримок синхронізації Data Layer)
+                try {
+                    val nodes = Tasks.await(Wearable.getNodeClient(app).connectedNodes, 5, TimeUnit.SECONDS)
+                    if (nodes.isNotEmpty()) {
+                        val payload = json.toByteArray(Charsets.UTF_8)
+                        for (node in nodes) {
+                            try {
+                                Tasks.await(Wearable.getMessageClient(app).sendMessage(node.id, STATUS_PATH, payload), 5, TimeUnit.SECONDS)
+                            } catch (e: Exception) {}
+                        }
+                    }
+                } catch (e: Throwable) {}
+                // 2. Постійний знімок у Data Layer (переживає сон годинника й перезапуск)
                 val req = PutDataMapRequest.create(STATUS_PATH).apply {
-                    dataMap.putString("json", w.toString())
-                    dataMap.putLong("t", System.currentTimeMillis()) // щоб годинник отримав оновлення, навіть якщо стан не змінився
+                    dataMap.putString("json", json)
+                    dataMap.putLong("t", ts) // щоб годинник отримав оновлення, навіть якщо стан не змінився
                 }.asPutDataRequest().setUrgent()
-                Wearable.getDataClient(ctx).putDataItem(req)
+                Tasks.await(Wearable.getDataClient(app).putDataItem(req), 5, TimeUnit.SECONDS)
             } catch (e: Throwable) {}
         }
 
