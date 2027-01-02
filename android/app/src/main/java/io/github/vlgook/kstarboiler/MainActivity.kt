@@ -183,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             addView(socBig); addView(gridLine); addView(boilerLine); addView(reasonLine)
         }
         card(colState, "Деталі").content().apply {
-            warnLine = text("").apply { setTextColor(color(M.attr.colorError)); visibility = View.GONE; setPadding(0, 0, 0, dp(6)) }
+            warnLine = text("").apply { setTextColor(color(androidx.appcompat.R.attr.colorError)); visibility = View.GONE; setPadding(0, 0, 0, dp(6)) }
             details = text("…").apply { setLineSpacing(0f, 1.2f) }
             addView(warnLine); addView(details)
             addView(row(tonal("Оновити") { refreshNow(); toast("Оновлюю…") }))
@@ -503,7 +503,7 @@ class MainActivity : AppCompatActivity() {
         permText.text = "Точні будильники: ${if (exact) "дозволено" else "ні – перевірка може запізнюватися"}\n" +
             "Обмеження батареї: ${if (batt) "вимкнено" else "діють, Android може пригальмовувати автоматику"}\n" +
             "Сповіщення: ${if (Notify.permitted(this)) "дозволено" else "заборонено"}"
-        permText.setTextColor(color(if (exact && batt) M.attr.colorOnSurfaceVariant else M.attr.colorError))
+        permText.setTextColor(color(if (exact && batt) M.attr.colorOnSurfaceVariant else androidx.appcompat.R.attr.colorError))
     }
 
     private fun renderSettings() {
