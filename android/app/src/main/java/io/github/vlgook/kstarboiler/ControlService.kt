@@ -18,7 +18,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Сервіс автоматики на керуючому телефоні. Тримається на передньому плані (постійне сповіщення),
@@ -26,6 +28,7 @@ import java.util.concurrent.TimeUnit
  */
 class ControlService : Service() {
     private val exec = Executors.newSingleThreadExecutor()
+    private val queued = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,6 +47,7 @@ class ControlService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || !Prefs(this).controller) {
             cancelAlarm(this)
+            Watchdog.cancel(this)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -53,21 +57,32 @@ class ControlService : Service() {
         return START_STICKY
     }
 
-    /** Один цикл у фоновому потоці під wake lock; потім – наступний будильник. */
+    /** Один цикл у фоновому потоці під wake lock; потім – наступний будильник. Повторні виклики в черзі зливаються в один. */
     fun tick() {
+        if (exec.isShutdown || !queued.compareAndSet(false, true)) return
         val wl = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kstarboiler:tick").apply { acquire(90_000L) }
-        exec.execute {
-            try {
-                val s = Engine.cycle(applicationContext, true)
-                Notify.updateService(this, Engine.summary(s))
-                scheduleAlarm(this, s.optLong("wake", System.currentTimeMillis() + 3 * 60_000L))
-            } catch (e: Exception) {
-                Prefs(this).addLog("Збій циклу: ${e.message ?: e.javaClass.simpleName}")
-                scheduleAlarm(this, System.currentTimeMillis() + 2 * 60_000L)
-            } finally {
-                if (wl.isHeld) wl.release()
+        try {
+            exec.execute {
+                queued.set(false)
+                try {
+                    val s = Engine.cycle(applicationContext, true)
+                    if (Prefs(this).controller && running === this) {
+                        Notify.updateService(this, Engine.summary(s))
+                        scheduleAlarm(this, s.optLong("wake", System.currentTimeMillis() + 3 * 60_000L))
+                    }
+                } catch (e: Exception) {
+                    Prefs(this).addLog("Збій циклу: ${e.message ?: e.javaClass.simpleName}")
+                    if (Prefs(this).controller && running === this) {
+                        scheduleAlarm(this, System.currentTimeMillis() + 2 * 60_000L)
+                    }
+                } finally {
+                    if (wl.isHeld) wl.release()
+                }
             }
+        } catch (e: RejectedExecutionException) {
+            queued.set(false)
+            if (wl.isHeld) wl.release()
         }
     }
 
@@ -94,6 +109,7 @@ class ControlService : Service() {
 
         fun stop(ctx: Context) {
             cancelAlarm(ctx)
+            Watchdog.cancel(ctx)
             running?.let {
                 ServiceCompat.stopForeground(it, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 it.stopSelf()
@@ -108,8 +124,11 @@ class ControlService : Service() {
         fun scheduleAlarm(ctx: Context, at: Long) {
             val am = ctx.getSystemService(AlarmManager::class.java)
             val t = maxOf(at, System.currentTimeMillis() + 10_000L)
-            if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pending(ctx))
-            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pending(ctx))
+            val pi = pending(ctx)
+            if (canExact(ctx)) {
+                try { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi) }
+                catch (e: SecurityException) { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi) }
+            } else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi)
             ctx.getSharedPreferences("boiler", Context.MODE_PRIVATE).edit().putLong("alarmAt", t).apply()
         }
 
@@ -149,9 +168,15 @@ class Watchdog(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, pa
     }
 
     companion object {
+        private const val WORK_NAME = "boiler-watchdog"
+
         fun schedule(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<Watchdog>(15, TimeUnit.MINUTES).build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("boiler-watchdog", ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+
+        fun cancel(ctx: Context) {
+            WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NAME)
         }
     }
 }

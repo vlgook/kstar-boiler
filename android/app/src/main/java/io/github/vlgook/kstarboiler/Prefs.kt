@@ -18,10 +18,17 @@ class Prefs(ctx: Context) {
     private val loc: SharedPreferences = ctx.getSharedPreferences(LOCAL_FILE, Context.MODE_PRIVATE)
 
     init {
-        // ключі вже в окремому файлі: застосунок працював на цьому телефоні з версії 1.4.1 (цей файл у бекап не йде)
-        val ranHere = sec.all.isNotEmpty()
-        moveSecrets()
-        moveController(ctx, ranHere)
+        if (!migrated) {
+            synchronized(migrateLock) {
+                if (!migrated) {
+                    // ключі вже в окремому файлі: застосунок працював на цьому телефоні з версії 1.4.1 (цей файл у бекап не йде)
+                    val ranHere = sec.all.isNotEmpty()
+                    moveSecrets()
+                    moveController(ctx, ranHere)
+                    migrated = true
+                }
+            }
+        }
     }
 
     /**
@@ -127,7 +134,7 @@ class Prefs(ctx: Context) {
     fun log(): JSONArray = try { JSONArray(s("log", "[]")) } catch (e: Exception) { JSONArray() }
 
     /** Журнал подій: останні 60 записів. */
-    fun addLog(text: String) {
+    fun addLog(text: String) = synchronized(logLock) {
         val l = log()
         val out = JSONArray()
         val from = maxOf(0, l.length() - 59)
@@ -154,6 +161,9 @@ class Prefs(ctx: Context) {
     }
 
     companion object {
+        private val migrateLock = Any()
+        private val logLock = Any()
+        @Volatile private var migrated = false
         const val SECRETS_FILE = "boiler_secrets"
         /** Стан лише цього телефона (роль «керуючий»): не йде ні в бекап Google, ні в бекап-файл JSON. */
         const val LOCAL_FILE = "boiler_local"

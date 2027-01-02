@@ -57,11 +57,12 @@ jobs:
             "$BT/aapt2" dump badging "$f" > badging.txt && head -1 badging.txt | tee -a build.log && grep -q "versionCode='$CODE'" badging.txt \
               || { echo "$f: versionCode is not $CODE" | tee -a build.log; exit 1; }
           done
-          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs KSTAR-Boiler.apk | tee -a build.log | head -4
+          "$BT/apksigner" verify --print-certs KSTAR-Boiler.apk > app-cert.txt
+          head -4 app-cert.txt | tee -a build.log
           # годинник має бути підписаний тим самим ключем, інакше Data Layer не з'єднає його з телефоном
-          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs KSTAR-Boiler-Watch.apk > watch-cert.txt
+          "$BT/apksigner" verify --print-certs KSTAR-Boiler-Watch.apk > watch-cert.txt
           head -4 watch-cert.txt | tee -a build.log
-          if grep -q 'CN=KSTAR Boiler, O=vlgook' build.log && grep -q 'CN=KSTAR Boiler, O=vlgook' watch-cert.txt; then echo signed=true >> "$GITHUB_OUTPUT"; fi
+          if grep -q 'CN=KSTAR Boiler, O=vlgook' app-cert.txt && grep -q 'CN=KSTAR Boiler, O=vlgook' watch-cert.txt; then echo signed=true >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -24,11 +24,18 @@ object Schedule {
         var json = if (p.getString("url", "") == url) p.getString("json", "") ?: "" else ""
         if (json.isEmpty() || System.currentTimeMillis() - p.getLong("at", 0) > TTL) {
             try {
-                val c = URL(url + "?t=" + System.currentTimeMillis() / 600_000).openConnection() as HttpURLConnection
+                val sep = if ('?' in url) "&t=" else "?t="
+                val c = URL(url + sep + System.currentTimeMillis() / 600_000).openConnection() as HttpURLConnection
                 c.connectTimeout = 15000; c.readTimeout = 20000
-                json = c.inputStream.bufferedReader().use { it.readText() }
-                c.disconnect()
-                p.edit().putString("url", url).putString("json", json).putLong("at", System.currentTimeMillis()).apply()
+                val fetched = try {
+                    if (c.responseCode !in 200..299) throw Exception("HTTP ${c.responseCode}")
+                    c.inputStream.bufferedReader().use { it.readText() }
+                } finally { c.disconnect() }
+                // перевіряємо структуру до перезапису кешу, щоб помилка проксі чи captive portal не стерла робочий графік
+                if (JSONObject(fetched).optJSONObject("fact")?.optJSONObject("data") != null) {
+                    json = fetched
+                    p.edit().putString("url", url).putString("json", json).putLong("at", System.currentTimeMillis()).apply()
+                }
             } catch (e: Exception) {
                 if (json.isEmpty()) return emptyList()
             }
@@ -43,12 +50,16 @@ object Schedule {
         for (k in data.keys()) {
             val day = k.toLongOrNull() ?: continue
             val h = data.optJSONObject(k)?.optJSONObject(g) ?: continue
+            val date = Instant.ofEpochSecond(day).atZone(KYIV).toLocalDate()
             for (i in 1..24) {
                 val (a, b) = when (h.optString(i.toString())) {
                     "no" -> 0 to 60; "first" -> 0 to 30; "second" -> 30 to 60; else -> continue
                 }
-                val start = Instant.ofEpochSecond(day).atZone(KYIV).plusHours((i - 1).toLong())
-                out.add(longArrayOf(start.plusMinutes(a.toLong()).toInstant().toEpochMilli(), start.plusMinutes(b.toLong()).toInstant().toEpochMilli()))
+                val startDt = date.atTime(i - 1, a)
+                val endDt = if (b == 60) date.atTime(i - 1, 0).plusHours(1) else date.atTime(i - 1, b)
+                val startMs = startDt.atZone(KYIV).toInstant().toEpochMilli()
+                val endMs = endDt.atZone(KYIV).toInstant().toEpochMilli()
+                if (endMs > startMs) out.add(longArrayOf(startMs, endMs))
             }
         }
         val m = mutableListOf<LongArray>()

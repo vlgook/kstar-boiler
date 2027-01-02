@@ -1,6 +1,7 @@
 package io.github.vlgook.kstarboiler
 
 import android.content.Context
+import android.os.PowerManager
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -18,20 +19,32 @@ class WearSync : WearableListenerService() {
         if (event.path != CMD_PATH) return
         val cmd = String(event.data, Charsets.UTF_8)
         val ctx = applicationContext
+        val wl = ctx.getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kstarboiler:wear")?.apply { acquire(60_000L) }
         Thread {
             try {
                 val p = Prefs(ctx)
+                if (cmd == "on" || cmd == "off" || cmd == "auto") {
+                    p.addLog("Команда з годинника: " + when (cmd) { "on" -> "увімкнути"; "off" -> "вимкнути"; else -> "повернути автоматику" })
+                }
                 when (cmd) {
                     "on" -> Engine.manual(ctx, true, p.overrideH)
                     "off" -> Engine.manual(ctx, false, p.overrideH)
                     "auto" -> Engine.manual(ctx, null, p.overrideH)
                 }
-                if (cmd == "on" || cmd == "off" || cmd == "auto") p.addLog("Команда з годинника: " + when (cmd) { "on" -> "увімкнути"; "off" -> "вимкнути"; else -> "повернути автоматику" })
                 // свіжий цикл: він же надішле новий стан на годинник
                 val svc = ControlService.running
-                if (p.controller && svc != null) svc.tick() else Engine.cycle(ctx, p.controller && cmd != "refresh")
+                if (p.controller && svc != null) {
+                    svc.tick()
+                } else {
+                    val act = p.controller && cmd != "refresh"
+                    val snap = Engine.cycle(ctx, act)
+                    if (act) ControlService.scheduleAlarm(ctx, snap.optLong("wake", System.currentTimeMillis() + 3 * 60_000L))
+                }
             } catch (e: Exception) {
                 push(ctx, Prefs(ctx).snap)
+            } finally {
+                if (wl?.isHeld == true) wl.release()
             }
         }.start()
     }
@@ -43,9 +56,10 @@ class WearSync : WearableListenerService() {
         /** Короткий стан для годинника. Помилки Data Layer (немає годинника чи сервісів Google) ігноруються. */
         fun push(ctx: Context, s: JSONObject) {
             try {
+                val soc = if (s.has("soc")) s.optDouble("soc", Double.NaN) else Double.NaN
                 val w = JSONObject()
                     .put("at", s.optLong("at"))
-                    .put("soc", if (s.has("soc")) s.optDouble("soc").toInt() else -1)
+                    .put("soc", if (soc.isFinite()) soc.toInt() else -1)
                     .put("island", s.optBoolean("island"))
                     .put("dataOk", s.optBoolean("dataOk"))
                     .put("plug", if (s.has("plugOn")) (if (s.optBoolean("plugOn")) 1 else 0) else -1)

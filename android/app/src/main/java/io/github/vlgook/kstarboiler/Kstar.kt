@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -14,6 +15,8 @@ class Kstar(private val token: String) {
     class AuthException : Exception("AUTH")
 
     private val base = "https://sync.ksdatacloud.com/api"
+
+    private fun enc(v: String) = URLEncoder.encode(v, "UTF-8")
 
     private fun call(path: String, body: String? = null): Any? {
         val c = URL(base + path).openConnection() as HttpURLConnection
@@ -28,7 +31,7 @@ class Kstar(private val token: String) {
         c.setRequestProperty("Accept-Language", "en")
         c.setRequestProperty("Accept", "application/json")
         try {
-            if (body != null) c.outputStream.use { it.write(body.toByteArray()) }
+            if (body != null) c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             if (code == 401) throw AuthException()
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
@@ -54,7 +57,7 @@ class Kstar(private val token: String) {
     }
 
     fun info(sid: String): Info {
-        val d = call("/web/station/manager/getinfo?stationId=$sid") as? JSONObject ?: throw Exception("KSTAR: немає даних станції")
+        val d = call("/web/station/manager/getinfo?stationId=${enc(sid)}") as? JSONObject ?: throw Exception("KSTAR: немає даних станції")
         val cid = d.optJSONArray("collectList")?.optString(0) ?: ""
         if (cid.isEmpty()) throw Exception("KSTAR: у станції немає колектора")
         var tz = d.optString("timeZone").ifEmpty { "Europe/Kiev" }
@@ -66,9 +69,10 @@ class Kstar(private val token: String) {
     data class Live(val soc: Double, val island: Boolean, val tData: Long, val load: Double, val pv: Double)
 
     fun live(cid: String, tz: String): Live {
-        val logic = call("/residential/device/detail/logic?collectId=$cid&refreshFlag=false") as? JSONObject ?: JSONObject()
-        val nav = call("/residential/device/detail/navigation/data?collectId=$cid") as? JSONObject ?: JSONObject()
-        val ver = call("/residential/device/detail/overview/version?deviceId=$cid&stime=${stime(tz)}") as? JSONObject ?: JSONObject()
+        val ecid = enc(cid)
+        val logic = call("/residential/device/detail/logic?collectId=$ecid&refreshFlag=false") as? JSONObject ?: JSONObject()
+        val nav = call("/residential/device/detail/navigation/data?collectId=$ecid") as? JSONObject ?: JSONObject()
+        val ver = call("/residential/device/detail/overview/version?deviceId=$ecid&stime=${stime(tz)}") as? JSONObject ?: JSONObject()
         val sys = ver.optString("System Status") + " " + ver.optString("INV Status")
         return Live(
             soc = logic.optString("battery_soc").toDoubleOrNull() ?: Double.NaN,

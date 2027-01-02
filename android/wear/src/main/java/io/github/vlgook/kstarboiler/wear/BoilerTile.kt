@@ -71,7 +71,7 @@ class BoilerTile : TileService() {
         val reason = when {
             sendErr.isNotEmpty() -> sendErr
             !has -> "відкрийте застосунок на телефоні"
-            else -> s.optString("reason") + " · " + hm(s.optLong("at"))
+            else -> listOf(s.optString("reason"), hm(s.optLong("at"))).filter { it.isNotEmpty() }.joinToString(" · ")
         }
 
         val content = LayoutElementBuilders.Column.Builder()

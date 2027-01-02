@@ -29,17 +29,25 @@ object Link {
     /** Надсилає команду на всі підключені телефони (у фоні, до 10 с). */
     fun send(ctx: Context, cmd: String) {
         val app = ctx.applicationContext
-        if (cmd != "refresh") prefs(app).edit().putLong("pending", System.currentTimeMillis()).putString("sendErr", "").apply()
+        val sentAt = System.currentTimeMillis()
+        if (cmd != "refresh") prefs(app).edit().putLong("pending", sentAt).putString("sendErr", "").apply()
         Thread {
             val err = try {
                 val nodes = Tasks.await(Wearable.getNodeClient(app).connectedNodes, 10, TimeUnit.SECONDS)
                 if (nodes.isEmpty()) "телефон не на зв'язку"
                 else {
-                    nodes.forEach { Tasks.await(Wearable.getMessageClient(app).sendMessage(it.id, CMD_PATH, cmd.toByteArray()), 10, TimeUnit.SECONDS) }
-                    ""
+                    var sent = 0
+                    val payload = cmd.toByteArray(Charsets.UTF_8)
+                    for (node in nodes) {
+                        try {
+                            Tasks.await(Wearable.getMessageClient(app).sendMessage(node.id, CMD_PATH, payload), 10, TimeUnit.SECONDS)
+                            sent++
+                        } catch (e: Exception) {}
+                    }
+                    if (sent > 0) "" else "телефон не на зв'язку"
                 }
             } catch (e: Exception) { "телефон не на зв'язку" }
-            if (err.isNotEmpty() && cmd != "refresh") {
+            if (err.isNotEmpty() && cmd != "refresh" && prefs(app).getLong("pending", 0) == sentAt) {
                 prefs(app).edit().putLong("pending", 0).putString("sendErr", err).apply()
                 TileService.getUpdater(app).requestUpdate(BoilerTile::class.java)
             }
