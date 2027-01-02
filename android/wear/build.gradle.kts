@@ -38,9 +38,15 @@ android {
         }
     }
 
+    androidResources {
+        localeFilters += listOf("uk", "en")
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
@@ -57,5 +63,5 @@ dependencies {
     implementation("androidx.wear.protolayout:protolayout:1.4.2")
     implementation("androidx.wear.protolayout:protolayout-material:1.4.2")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
-    implementation("com.google.guava:guava:33.8.0-android")
+    implementation("androidx.concurrent:concurrent-futures:1.2.0")
 }

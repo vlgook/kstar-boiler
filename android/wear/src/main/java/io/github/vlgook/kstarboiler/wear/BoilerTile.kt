@@ -14,11 +14,11 @@ import androidx.wear.protolayout.material.CompactChip
 import androidx.wear.protolayout.material.Text
 import androidx.wear.protolayout.material.Typography
 import androidx.wear.protolayout.material.layouts.PrimaryLayout
+import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.wear.tiles.EventBuilders
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
 import androidx.wear.tiles.TileService
-import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONObject
 import java.time.Instant
@@ -31,6 +31,9 @@ import java.time.format.DateTimeFormatter
  */
 class BoilerTile : TileService() {
 
+    private fun <T> immediate(value: T): ListenableFuture<T> =
+        CallbackToFutureAdapter.getFuture { c -> c.set(value); "immediate" }
+
     override fun onTileRequest(req: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> {
         val layout = layout(Link.status(this), req.deviceConfiguration)
         val tile = TileBuilders.Tile.Builder()
@@ -38,11 +41,11 @@ class BoilerTile : TileService() {
             .setFreshnessIntervalMillis(5 * 60_000L)
             .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout))
             .build()
-        return Futures.immediateFuture(tile)
+        return immediate(tile)
     }
 
     override fun onTileResourcesRequest(req: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> =
-        Futures.immediateFuture(ResourceBuilders.Resources.Builder().setVersion(RES_VERSION).build())
+        immediate(ResourceBuilders.Resources.Builder().setVersion(RES_VERSION).build())
 
     /** Плитку відкрили: просимо телефон про свіжий стан. */
     override fun onTileEnterEvent(req: EventBuilders.TileEnterEvent) {
