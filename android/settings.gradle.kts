@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "KSTARBoiler"
-include(":app")
+include(":app", ":wear")
