@@ -36,15 +36,20 @@ jobs:
       - name: Unit tests
         run: gradle -p android testDebugUnitTest --no-daemon --stacktrace
 
-      # Ключ підпису android/release.p12 зашифровано паролем із секрету BOILER_KEY_PASS.
+      # Ключ підпису лежить у секреті BOILER_KEYSTORE_B64 (base64 від release.p12) і зашифрований паролем BOILER_KEY_PASS.
       # Без ключа чи секрету збирається лише перевірочний APK з тимчасовим ключем, реліз не публікується.
       - name: Build APK
         id: apk
         env:
           BOILER_KEY_PASS: ${{ secrets.BOILER_KEY_PASS }}
+          BOILER_KEYSTORE_B64: ${{ secrets.BOILER_KEYSTORE_B64 }}
         run: |
           set -o pipefail
-          [ -f android/release.p12 ] || echo "::warning::android/release.p12 not found – APK is signed with a temporary key"
+          if [ -n "$BOILER_KEYSTORE_B64" ]; then
+            printf '%s' "$BOILER_KEYSTORE_B64" | base64 -d > android/release.p12
+            trap 'rm -f android/release.p12' EXIT
+          fi
+          [ -f android/release.p12 ] || echo "::warning::BOILER_KEYSTORE_B64 not set – APK is signed with a temporary key"
           export BOILER_VERSION_NAME="$(tr -d ' \n' < android/VERSION)"
           gradle -p android assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           cp android/app/build/outputs/apk/release/app-release.apk KSTAR-Boiler.apk

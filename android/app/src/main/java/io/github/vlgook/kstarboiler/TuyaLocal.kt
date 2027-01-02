@@ -301,12 +301,12 @@ class TuyaLocal(
         data class Found(val id: String, val ip: String, val version: String)
 
         /**
-         * Слухає UDP-оголошення розеток (порти 6666 і 6667) до [ms] мс; повертає ту, що має [devId].
+         * Слухає UDP-оголошення розеток (порти 6667, 6666 і 7000) до [ms] мс; повертає ту, що має [devId].
          * Розетки надсилають оголошення приблизно раз на 5 с.
          */
         fun discover(devId: String, ms: Long = 7000): Found? {
             val res = arrayOfNulls<Found>(1)
-            val socks = listOf(6667, 6666).mapNotNull { port ->
+            val socks = listOf(6667, 6666, 7000).mapNotNull { port ->
                 try { DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 500; bind(InetSocketAddress(port)) } } catch (e: Exception) { null }
             }
             if (socks.isEmpty()) return null

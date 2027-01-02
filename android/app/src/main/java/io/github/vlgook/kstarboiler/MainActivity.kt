@@ -351,13 +351,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun edit(key: String, title: String, v: Int) = field(key, title, v.toString(), InputType.TYPE_CLASS_NUMBER)
     private fun editS(key: String, title: String, v: String, secret: Boolean = false) =
-        field(key, title, v, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or (if (secret) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else 0))
+        field(key, title, v, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            (if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0), secret)
 
     /** Поле з підписом, що «спливає» над текстом (TextInputLayout, контурний стиль). */
-    private fun field(key: String, title: String, v: String, type: Int): TextInputLayout {
+    private fun field(key: String, title: String, v: String, type: Int, passwordToggle: Boolean = false): TextInputLayout {
         val til = TextInputLayout(this).apply { hint = title }
-        val e = TextInputEditText(til.context).apply { setText(v); inputType = type; isSingleLine = true }
+        val e = TextInputEditText(til.context).apply { isSingleLine = true; inputType = type; setText(v) }
         til.addView(e)
+        if (passwordToggle) til.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
         edits[key] = e
         til.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         return til
