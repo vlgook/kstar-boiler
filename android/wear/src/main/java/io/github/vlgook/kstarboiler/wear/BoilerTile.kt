@@ -11,7 +11,6 @@ import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material.ChipColors
 import androidx.wear.protolayout.material.Colors
 import androidx.wear.protolayout.material.CompactChip
-import androidx.wear.protolayout.material.Chip
 import androidx.wear.protolayout.material.Text
 import androidx.wear.protolayout.material.Typography
 import androidx.wear.protolayout.material.layouts.PrimaryLayout
@@ -93,18 +92,7 @@ class BoilerTile : TileService() {
                     .build()
             )
             .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(6f)).build())
-            .addContent(
-                CompactChip.Builder(this, if (s.optBoolean("ov")) "Авто" else "Авто ✓", click("auto"), dev)
-                    .setChipColors(ChipColors.secondaryChipColors(c))
-                    .build()
-            )
-            .build()
-
-        // головна кнопка: протилежна дія до поточного стану бойлера
-        val toggleOn = plug != 1
-        val toggle = Chip.Builder(this, click(if (toggleOn) "on" else "off"), dev)
-            .setPrimaryLabelContent(if (toggleOn) "Увімкнути" else "Вимкнути")
-            .setChipColors(if (toggleOn) ChipColors.primaryChipColors(c) else ChipColors.secondaryChipColors(c))
+            .addContent(buttons(s, plug, dev))
             .build()
 
         return PrimaryLayout.Builder(dev)
@@ -112,7 +100,27 @@ class BoilerTile : TileService() {
                 Text.Builder(this, top).setTypography(Typography.TYPOGRAPHY_CAPTION1).setColor(argb(c.primary)).build()
             )
             .setContent(content)
-            .setPrimaryChipContent(toggle)
+            .build()
+    }
+
+    /**
+     * Ряд із двох компактних кнопок: дія, протилежна поточному стану бойлера (ручний режим), і «Авто».
+     * Велику кнопку в нижньому слоті не використовуємо: на круглому екрані її обрізає край.
+     */
+    private fun buttons(s: JSONObject, plug: Int, dev: DeviceParameters): LayoutElementBuilders.LayoutElement {
+        val c = Colors.DEFAULT
+        val toggleOn = plug != 1
+        val toggle = CompactChip.Builder(this, if (toggleOn) "Увімкнути" else "Вимкнути", click(if (toggleOn) "on" else "off"), dev)
+            .setChipColors(ChipColors.primaryChipColors(c))
+            .build()
+        val auto = CompactChip.Builder(this, if (s.optBoolean("ov")) "Авто" else "Авто ✓", click("auto"), dev)
+            .setChipColors(ChipColors.secondaryChipColors(c))
+            .build()
+        return LayoutElementBuilders.Row.Builder()
+            .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            .addContent(toggle)
+            .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(6f)).build())
+            .addContent(auto)
             .build()
     }
 
