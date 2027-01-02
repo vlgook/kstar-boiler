@@ -52,7 +52,7 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.core:core-ktx:1.16.0") // 1.17+ вимагає compileSdk 36+, 1.20 – ще й AGP 9.1
     implementation("androidx.wear.tiles:tiles:1.4.1")
     implementation("androidx.wear.protolayout:protolayout:1.2.1")
     implementation("androidx.wear.protolayout:protolayout-material:1.2.1")
