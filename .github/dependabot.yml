@@ -19,6 +19,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "org.jetbrains.kotlin*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # androidx.core 1.17+ вимагає compileSdk 36+ (1.20 – ще й AGP 9.1); проєкт на compileSdk 35.
+      # Зняти, коли compileSdk підніметься.
+      - dependency-name: "androidx.core:*"
+        versions: [">= 1.17.0"]
     groups:
       gradle:
         patterns: ["*"]
