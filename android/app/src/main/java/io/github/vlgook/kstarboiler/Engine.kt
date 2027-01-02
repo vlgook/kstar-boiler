@@ -181,6 +181,7 @@ object Engine {
 
         p.state = st
         p.snap = snap
+        WearSync.push(ctx, snap) // плитка на годиннику
         snap
     }
 

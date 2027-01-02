@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <!-- працює лише разом із телефоном, де стоїть KSTAR Бойлер -->
+        <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+
+        <service
+            android:name=".BoilerTile"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_tile"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/tile_preview" />
+        </service>
+
+        <!-- кнопки плитки: невидима активність, що надсилає команду на телефон -->
+        <activity
+            android:name=".CmdActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- стан від телефона -->
+        <service android:name=".StatusListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/boiler/status" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

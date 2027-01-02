@@ -52,6 +52,14 @@
                 android:value="Керування розумною розеткою бойлера за станом домашньої батарейної станції" />
         </service>
 
+        <!-- плитка на годиннику: команди on / off / auto / refresh -->
+        <service android:name=".WearSync" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:path="/boiler/cmd" />
+            </intent-filter>
+        </service>
+
         <receiver android:name=".TickReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
